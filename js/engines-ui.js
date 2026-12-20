@@ -142,6 +142,64 @@
       return { solve: function () { paint(solveShift); form.submit(level.answer); } };
     }
 
+    if (d.mode === 'affine') {
+      var ai = 0, bshift = 0, a = ZP.AFFINE_A[ai];
+      root.innerHTML =
+        '<div class="term-window">' +
+          '<div class="term-head"><span>AFFINE DECODER // E(x) = (a·x + b) mod 26</span><span class="term-tag" id="affine-tag"></span></div>' +
+          '<div class="mini-label">CIPHERTEXT</div>' +
+          '<div class="cipher-text">' + esc(d.text) + '</div>' +
+          '<div class="affine-controls">' +
+            '<div class="affine-row"><span class="affine-key">a</span>' +
+              '<button type="button" class="dial-btn" data-affine="a" data-dir="-1" aria-label="a 减小">−</button>' +
+              '<strong class="affine-val" id="affine-a"></strong>' +
+              '<button type="button" class="dial-btn" data-affine="a" data-dir="1" aria-label="a 增大">+</button>' +
+              '<small>a 必须与 26 互质：1,3,5,7,9,11,15,17,19,21,23,25</small></div>' +
+            '<div class="affine-row"><span class="affine-key">b</span>' +
+              '<button type="button" class="dial-btn" data-affine="b" data-dir="-1" aria-label="b 减小">−</button>' +
+              '<strong class="affine-val" id="affine-b"></strong>' +
+              '<button type="button" class="dial-btn" data-affine="b" data-dir="1" aria-label="b 增大">+</button>' +
+              '<small>0–25 循环偏移</small></div>' +
+          '</div>' +
+          '<div class="decoded-box"><span class="mini-label">PLAINTEXT PREVIEW</span><p class="decoded-text" id="affine-preview"></p></div>' +
+        '</div>';
+      var aEl = qs(root, '#affine-a'), bEl = qs(root, '#affine-b'), aPrev = qs(root, '#affine-preview'), aTag = qs(root, '#affine-tag');
+      function paintAffine() {
+        a = ZP.AFFINE_A[ai];
+        bshift = ((bshift % 26) + 26) % 26;
+        aEl.textContent = String(a);
+        bEl.textContent = String(bshift);
+        aTag.textContent = 'a=' + a + ' · b=' + bshift;
+        aPrev.textContent = ZP.affineDecode(d.text, a, bshift);
+      }
+      qsa(root, '[data-affine]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var dir = Number(btn.dataset.dir);
+          if (btn.dataset.affine === 'a') ai = (ai + dir + ZP.AFFINE_A.length) % ZP.AFFINE_A.length;
+          else bshift += dir;
+          paintAffine();
+        });
+      });
+      paintAffine();
+      form = answerForm(api, { placeholder: '从明文里读出通关口令' });
+      root.appendChild(form.node);
+      var solveA = 1, solveB = 0;
+      outer: for (var aj = 0; aj < ZP.AFFINE_A.length; aj++) {
+        for (var bj = 0; bj < 26; bj++) {
+          if (ZP.normLoose(ZP.affineDecode(d.text, ZP.AFFINE_A[aj], bj)).indexOf(ZP.normLoose(level.answer)) !== -1) {
+            solveA = ZP.AFFINE_A[aj]; solveB = bj; break outer;
+          }
+        }
+      }
+      return {
+        solve: function () {
+          ai = ZP.AFFINE_A.indexOf(solveA); bshift = solveB;
+          paintAffine();
+          form.submit(level.answer);
+        }
+      };
+    }
+
     if (d.mode === 'atbash') {
       var cells = '';
       for (var ai = 0; ai < 26; ai++) {

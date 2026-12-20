@@ -277,6 +277,4 @@
     answer: 'ZERO-ROOT-108'
   });
 
-  ZP.finalizeLevels();
-
 })(typeof window !== 'undefined' ? window : globalThis);

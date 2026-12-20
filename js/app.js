@@ -34,6 +34,7 @@
   var currentLevel = null;
   var session = null;
   var engineHandle = null;
+  var arcade = null;
   var cleanups = [];
   var flashTimer = null, toastTimer = null, shakeTimer = null;
   var modalNextId = null;
@@ -70,13 +71,16 @@
     mines: '污染扇区 · MEMORY MINES', lights: '灯阵 · LIGHTS OUT', choice: '证据判定 · DEDUCTION',
     sql: '数据查询 · SQL', regex: '规则过滤 · REGEX', sort: '最小交换 · SORT',
     maze: '机器人路径 · MAZE', freq: '频率分析 · FREQUENCY', checksum: '校验和伪造 · CHECKSUM',
-    pixel: '像素隐写 · PIXEL LSB', shell: '终端命令 · SHELL', final: '零号核心 · FINAL CORE'
+    pixel: '像素隐写 · PIXEL LSB', shell: '终端命令 · SHELL', final: '零号核心 · FINAL CORE',
+    hamming: '海明纠错 · HAMMING', radix: '进制与补码 · RADIX', route: '最长前缀匹配 · ROUTE',
+    dns: '域名解析链 · DNS', nonogram: '数织 · NONOGRAM', alphametic: '字母算式 · ALPHAMETIC',
+    zebra: '逻辑网格 · LOGIC GRID', gauntlet: 'Boss 连战 · GAUNTLET'
   };
   function engineLabel(name) { return ENGINE_LABELS[name] || name; }
 
   function chapterOf(lvl) { return ZP.CHAPTERS[lvl.chapter - 1]; }
   function knowledgeFor(lvl) {
-    return (ZP.KNOWLEDGE && ZP.KNOWLEDGE[lvl.id]) || '每一条安全规则背后，都是对真实攻击面的理解。';
+    return lvl.knowledge || (ZP.KNOWLEDGE && ZP.KNOWLEDGE[lvl.id]) || '每一条安全规则背后，都是对真实攻击面的理解。';
   }
   function clearedCount() { return ZP.clearedCount(state); }
   function totalStars() { return ZP.totalStars(state); }
@@ -100,7 +104,7 @@
   function chapterStatus(chapterId) {
     var cs = chapterStats(chapterId);
     if (cs.cleared === cs.total) return { key: 'done', label: '已攻破' };
-    if (cs.cleared > 0 || ZP.isCleared(state, (chapterId - 1) * 12) || chapterId === 1) return { key: 'active', label: '进行中' };
+    if (cs.cleared > 0 || ZP.isCleared(state, (chapterId - 1) * ZP.CHAPTER_SIZE) || chapterId === 1) return { key: 'active', label: '进行中' };
     return { key: 'locked', label: '未解锁' };
   }
   function recentKeychain(limit) {
@@ -122,6 +126,43 @@
     return html;
   }
   function save() { ZP.saveState(state, storage); }
+
+  /* ---------- arcade records (separate local key, never touches save v2) ---------- */
+  var ARCADE_KEY = 'zero-protocol.arcade.v1';
+  var arcadeRecord = (function () {
+    var base = { rushBest: 0, rushRuns: 0, daily: {} };
+    try {
+      var raw = JSON.parse(storage.getItem(ARCADE_KEY) || 'null');
+      if (raw && typeof raw === 'object') {
+        if (isFinite(raw.rushBest) && Number(raw.rushBest) > 0) base.rushBest = Math.floor(Number(raw.rushBest));
+        if (isFinite(raw.rushRuns) && Number(raw.rushRuns) > 0) base.rushRuns = Math.floor(Number(raw.rushRuns));
+        if (raw.daily && typeof raw.daily === 'object') {
+          Object.keys(raw.daily).forEach(function (k) {
+            var d = raw.daily[k];
+            if (/^\d{4}-\d{2}-\d{2}$/.test(k) && d && isFinite(d.time) && Number(d.time) >= 0) {
+              base.daily[k] = { time: Math.floor(Number(d.time)), errors: Math.max(0, Math.floor(Number(d.errors) || 0)) };
+            }
+          });
+        }
+      }
+    } catch (e) { /* ignore corrupt arcade record */ }
+    return base;
+  })();
+  function saveArcade() { try { storage.setItem(ARCADE_KEY, JSON.stringify(arcadeRecord)); } catch (e) {} }
+  function todayStr() {
+    if (ZP.GEN && typeof ZP.GEN.dateString === 'function') return ZP.GEN.dateString();
+    var d = new Date();
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+  }
+  function modifierChipHtml(lvl) {
+    var m = lvl && lvl.modifier;
+    if (!m) return '';
+    if (m.type === 'timed') return '<span class="chip chip--mod chip--timed">⏱ 限时入侵 · <b id="mod-timer">' + fmtTime(m.seconds) + '</b></span>';
+    if (m.type === 'alert') return '<span class="chip chip--mod chip--alert">⚠ 警报模式 · ' + m.maxErrors + ' 次失误重置</span>';
+    if (m.type === 'blind') return '<span class="chip chip--mod chip--blind">◈ 盲解模式 · 提示禁用</span>';
+    if (m.type === 'boss') return '<span class="chip chip--mod chip--boss">☠ BOSS 连战 · 3 阶段</span>';
+    return '';
+  }
 
   function toast(message) {
     var elToast = qs('#toast');
@@ -175,7 +216,7 @@
       '</button>' +
       '<nav class="topnav" aria-label="主导航">' +
         '<button type="button" class="nav-btn' + (active === 'map' ? ' is-active' : '') + '" data-action="map">节点图</button>' +
-        '<span class="topbar-progress" title="已攻破节点">CLEARED <b>' + pad3(clearedCount()) + '</b> / 108</span>' +
+        '<span class="topbar-progress" title="已攻破节点">CLEARED <b>' + pad3(clearedCount()) + '</b> / ' + ZP.TOTAL_LEVELS + '</span>' +
         '<button type="button" class="icon-btn" data-action="sound" aria-label="切换音效" title="切换音效">' + icon(soundOn ? 'soundOn' : 'soundOff') + '<span class="hide-sm">音效' + (soundOn ? '开' : '关') + '</span></button>' +
         '<a class="icon-btn" href="https://github.com/regding/zero-protocol" target="_blank" rel="noopener" aria-label="打开 GitHub 仓库">' + icon('github') + '<span class="hide-sm">GitHub</span></a>' +
       '</nav>' +
@@ -187,6 +228,8 @@
     if (session && session.timerId) { clearInterval(session.timerId); session.timerId = null; }
   }
   function cleanupCurrent() {
+    stopArcade();
+    stopModifier();
     cleanups.forEach(function (fn) { try { fn(); } catch (e) {} });
     cleanups = [];
     stopTimer();
@@ -200,10 +243,14 @@
   function renderHome() {
     cleanupCurrent();
     view = 'home'; currentLevel = null; session = null;
-    doc.title = '零界协议 ZERO PROTOCOL · 108 关黑客闯关';
+    doc.title = '零界协议 ZERO PROTOCOL · 1000 关黑客闯关';
     doc.documentElement.style.setProperty('--accent', '#7df9c6');
-    var cleared = clearedCount(), stars = totalStars(), pct = Math.round(cleared / ZP.TOTAL_LEVELS * 100);
+    var cleared = clearedCount(), stars = totalStars(), pct = cleared > 0 ? Math.round(cleared / ZP.TOTAL_LEVELS * 100) : 0;
     var cta = cleared === 0 ? '开始入侵' : cleared >= ZP.TOTAL_LEVELS ? '重访零号核心' : '继续入侵 · NODE ' + pad3(nextNodeId());
+    var today = todayStr();
+    var todayRec = arcadeRecord.daily[today];
+    var modCount = 0;
+    ZP.LEVELS.forEach(function (l) { if (l.modifier) modCount++; });
 
     var chapterCards = ZP.CHAPTERS.map(function (c) {
       var cs = chapterStats(c.id), st = chapterStatus(c.id), cpct = Math.round(cs.cleared / cs.total * 100);
@@ -230,28 +277,30 @@
       '<main class="home-page">' +
         '<section class="hero">' +
           '<div class="hero-copy">' +
-            '<p class="eyebrow"><span class="pulse-dot"></span> BLACKSITE TRAINING SIMULATION // 108 NODES</p>' +
+            '<p class="eyebrow"><span class="pulse-dot"></span> BLACKSITE TRAINING SIMULATION // 1000 NODES</p>' +
             '<h1 class="hero-title"><span class="glitch" data-text="零界协议">零界协议</span></h1>' +
             '<p class="hero-latin">ZERO PROTOCOL <span>//</span> HACKER ASCENT</p>' +
-            '<p class="hero-lede">九个章节，一百零八道门。从 ASCII、CIDR、TCP 到防火墙、逻辑门、SQL、正则与 LSB 隐写——每关一个真实计算机知识点，破解谜题、提取密钥，再亲手打开下一扇门。</p>' +
+            '<p class="hero-lede">二十个章节，一千道门。从 ASCII、CIDR、TCP、密码学、最长前缀匹配与 DNS 解析链，到防火墙、逻辑门、海明纠错、SQL、正则、数织、字母算式与 LSB 隐写——每关一个真实计算机知识点，破解谜题、提取密钥，再亲手打开下一扇门。</p>' +
             '<div class="hero-cta">' +
               '<button type="button" class="btn btn-primary btn-xl" data-action="continue"><span>' + esc(cta) + '</span>' + icon('arrow') + '</button>' +
               '<button type="button" class="btn btn-ghost btn-xl" data-action="map">查看节点图</button>' +
+              '<button type="button" class="btn btn-ghost btn-xl" data-action="rush">⚡ Rush 60s</button>' +
+              '<button type="button" class="btn btn-ghost btn-xl" data-action="daily">每日挑战</button>' +
             '</div>' +
             '<div class="hero-stats">' +
-              '<div><b>108</b><span>NODES</span></div>' +
-              '<div><b>9</b><span>CHAPTERS</span></div>' +
-              '<div><b>24</b><span>MECHANICS</span></div>' +
-              '<div><b>' + stars + '</b><span>/ 324 STARS</span></div>' +
+              '<div><b>1000</b><span>NODES</span></div>' +
+              '<div><b>20</b><span>CHAPTERS</span></div>' +
+              '<div><b>31</b><span>MECHANICS</span></div>' +
+              '<div><b>' + stars + '</b><span>/ ' + ZP.TOTAL_STARS + ' STARS</span></div>' +
             '</div>' +
           '</div>' +
           '<aside class="hero-console" aria-label="系统状态终端">' +
             '<div class="console-head"><span class="console-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>root@zeroprotocol:~</span><span class="console-live">LIVE</span></div>' +
             '<div class="console-body">' +
-              '<p><span class="c-dim">00:13</span> <span class="c-cyan">./init</span> --target zero-core --nodes 108</p>' +
+              '<p><span class="c-dim">00:13</span> <span class="c-cyan">./init</span> --target zero-core --nodes 1000</p>' +
               '<p><span class="c-ok">[ OK ]</span> cipher / network / logic / data modules loaded</p>' +
               '<p><span class="c-ok">[ OK ]</span> keychain daemon online</p>' +
-              '<p><span class="c-dim">&gt;</span> operative progress: <span class="c-amber">' + cleared + ' / 108 cleared</span></p>' +
+              '<p><span class="c-dim">&gt;</span> operative progress: <span class="c-amber">' + cleared + ' / ' + ZP.TOTAL_LEVELS + ' cleared</span></p>' +
               '<div class="console-progress"><span>BREACH PROGRESS</span><div class="progress"><i style="width:' + pct + '%"></i></div><b>' + pct + '%</b></div>' +
               '<p><span class="c-cyan">&gt;</span> next access key <span class="key-inline">' + esc(nextKeyDisplay()) + '</span></p>' +
               '<div class="console-matrix" aria-hidden="true">' + matrixHtml + '</div>' +
@@ -262,18 +311,23 @@
 
         '<section class="feature-strip" aria-label="游戏特性">' +
           '<article class="feature-card"><span class="feature-no">/01</span><h3>密钥链推进</h3><p>每攻破一个节点，系统签发下一节点的访问密钥。下一关必须验证这枚密钥，才能接入真正的谜题。</p></article>' +
-          '<article class="feature-card"><span class="feature-no">/02</span><h3>24 种交互机制</h3><p>密码轮盘、端口扫描、防火墙规则、逻辑电路、SQL 终端、机器人编程、像素隐写……每一章都换一种思考方式。</p></article>' +
-          '<article class="feature-card"><span class="feature-no">/03</span><h3>真实计算机知识</h3><p>108 张知识卡覆盖 ASCII、CIDR、TCP、访问控制、逻辑门、SQL、正则、XOR、LSB 隐写等主题，通关同时补齐网络与安全意识。</p></article>' +
+          '<article class="feature-card"><span class="feature-no">/02</span><h3>31 种交互机制</h3><p>密码轮盘、海明纠错、最长前缀匹配、DNS 解析链、数织、字母算式、逻辑网格、Boss 三阶段连战…… 31 个交互引擎，外加限时、警报、盲解等 ' + modCount + ' 个挑战修饰，玩法和题目机制都在变。</p></article>' +
+          '<article class="feature-card"><span class="feature-no">/03</span><h3>真实计算机知识</h3><p>1000 张知识卡覆盖 ASCII、CIDR、TCP、访问控制、逻辑门、SQL、正则、XOR、LSB 隐写、海明码、补码、CNAME 等主题，通关同时补齐网络与安全意识。</p></article>' +
           '<article class="feature-card"><span class="feature-no">/04</span><h3>零依赖 · 离线可玩</h3><p>纯原生 HTML / CSS / JavaScript，没有后端、没有第三方资源。进度、星级与密钥存在本地，双击页面就能开始。</p></article>' +
         '</section>' +
 
-        '<section class="chapters-preview">' +
-          '<div class="section-heading"><div><p class="eyebrow">NODE TOPOLOGY</p><h2>九个章节，从脚本小子到零日深渊</h2></div>' +
-            '<button type="button" class="btn btn-ghost" data-action="map">展开节点图' + icon('arrow') + '</button></div>' +
-          '<div class="chapter-preview-grid">' + chapterCards + '</div>' +
+        '<section class="arcade-strip" aria-label="街机模式">' +
+          '<article class="arcade-card arcade-card--rush"><div><span class="eyebrow">ARCADE // RUSH 60</span><h3>60 秒突袭</h3><p>限时 60 秒连续快题，3 条命，答对连击加分。历史最高分 <b>' + arcadeRecord.rushBest + '</b> · 已挑战 ' + arcadeRecord.rushRuns + ' 局。</p></div><button type="button" class="btn btn-primary btn-lg" data-action="rush">开始突袭' + icon('arrow') + '</button></article>' +
+          '<article class="arcade-card arcade-card--daily"><div><span class="eyebrow">ARCADE // DAILY</span><h3>每日挑战</h3><p>' + esc(today) + ' 固定 5 题连闯，记录今日最佳用时。' + (todayRec ? '今日已通关 · 最佳 <b>' + fmtTime(todayRec.time) + '</b>' : '今日尚未通关。') + '</p></div><button type="button" class="btn btn-ghost btn-lg" data-action="daily">进入今日挑战' + icon('arrow') + '</button></article>' +
         '</section>' +
 
-        '<footer class="site-footer"><span>ZERO PROTOCOL // 零界协议 · 108 节点 · 本地存档</span><span>零依赖静态站 · <a href="https://github.com/regding/zero-protocol" target="_blank" rel="noopener">GitHub ↗</a></span></footer>' +
+        '<section class="chapters-preview">' +
+          '<div class="section-heading"><div><p class="eyebrow">NODE TOPOLOGY</p><h2>二十个章节，从比特到零号协议</h2></div>' +
+            '<button type="button" class="btn btn-ghost" data-action="map">展开节点图' + icon('arrow') + '</button></div>' +
+          '<div class="chapter-preview-grid chapter-preview-grid--20">' + chapterCards + '</div>' +
+        '</section>' +
+
+        '<footer class="site-footer"><span>ZERO PROTOCOL // 零界协议 · 1000 节点 · 20 章节 · 31 种玩法 · 本地存档</span><span>零依赖静态站 · <a href="https://github.com/regding/zero-protocol" target="_blank" rel="noopener">GitHub ↗</a></span></footer>' +
       '</main>';
     global.scrollTo(0, 0);
   }
@@ -287,58 +341,69 @@
     var cleared = clearedCount(), stars = totalStars(), pct = Math.round(cleared / ZP.TOTAL_LEVELS * 100);
     var nextId = nextNodeId();
     var cta = cleared >= ZP.TOTAL_LEVELS ? '重访零号核心' : (cleared === 0 ? '开始入侵 · NODE 001' : '继续入侵 · NODE ' + pad3(nextId));
+    var nextChapter = Math.min(ZP.CHAPTER_COUNT, Math.ceil(nextId / ZP.CHAPTER_SIZE));
+    var selectedId = Number(anchorChapter) || nextChapter;
+    if (!(selectedId >= 1 && selectedId <= ZP.CHAPTER_COUNT)) selectedId = nextChapter;
+    var selected = ZP.CHAPTERS[selectedId - 1];
 
-    var chaptersHtml = ZP.CHAPTERS.map(function (c) {
+    var tabsHtml = ZP.CHAPTERS.map(function (c) {
       var cs = chapterStats(c.id), st = chapterStatus(c.id);
-      var tiles = ZP.LEVELS.filter(function (l) { return l.chapter === c.id; }).map(function (lvl) {
-        var ns = ZP.nodeState(state, lvl.id);
-        var entered = ZP.isCleared(state, lvl.id);
-        var isCurrent = lvl.id === nextId && ns !== 'locked';
-        var mark = ns === 'cleared' ? '✓' : ns === 'gate' ? 'KEY' : ns === 'open' ? '▶' : '·';
-        var aria = '节点 ' + pad3(lvl.id) + '，' + lvl.title + '，' + (ns === 'cleared' ? '已攻破 ' + state.cleared[lvl.id].stars + ' 星' : ns === 'gate' ? '需要访问密钥' : ns === 'open' ? '可进入' : '未解锁');
-        return '<button type="button" class="node-tile is-' + ns + (isCurrent ? ' is-current' : '') + '" data-action="node" data-id="' + lvl.id + '"' + (ns === 'locked' ? ' disabled' : '') + ' aria-label="' + esc(aria) + '" title="' + esc(pad3(lvl.id) + ' · ' + lvl.title + ' · ' + lvl.en) + '">' +
-          '<span class="nt-no">' + pad2(lvl.localNo) + '</span>' +
-          '<span class="nt-mark">' + mark + '</span>' +
-          (entered ? '<span class="nt-stars" aria-hidden="true">' + starRow(state.cleared[lvl.id].stars) + '</span>' : '<span class="nt-stars nt-stars--empty" aria-hidden="true"></span>') +
-        '</button>';
-      }).join('');
-      return '<section class="chapter-card is-' + st.key + '" id="chapter-' + c.id + '" style="--ch-accent:' + c.accent + '">' +
-        '<div class="chapter-card__head">' +
-          '<div class="cc-code">CH.' + c.code + '</div>' +
-          '<div class="cc-title"><h2>' + esc(c.name) + '</h2><span>' + esc(c.en) + ' · ' + esc(c.tag) + '</span></div>' +
-          '<span class="cc-state">' + (st.key === 'done' ? '✓ 已攻破' : cs.cleared + ' / 12') + '</span>' +
-        '</div>' +
-        '<p class="chapter-card__blurb">' + esc(c.blurb) + '</p>' +
-        '<div class="cc-progress"><i style="width:' + Math.round(cs.cleared / cs.total * 100) + '%"></i></div>' +
-        '<div class="node-grid">' + tiles + '</div>' +
-        '<div class="chapter-card__foot"><span>' + cs.cleared + ' / 12 节点</span><span>★ ' + cs.stars + ' / 36</span></div>' +
-      '</section>';
+      var isSel = c.id === selectedId;
+      var tabPct = cs.total ? Math.round(cs.cleared / cs.total * 100) : 0;
+      return '<button type="button" class="chapter-tab is-' + st.key + (isSel ? ' is-selected' : '') + '" data-action="chapter" data-chapter="' + c.id + '" style="--ch-accent:' + c.accent + '" aria-pressed="' + (isSel ? 'true' : 'false') + '" title="CH.' + c.code + ' ' + esc(c.name) + ' · ' + esc(c.tag) + '">' +
+        '<span class="ct-top"><span class="ct-code">CH.' + c.code + '</span><span class="ct-count">' + cs.cleared + '/' + cs.total + (st.key === 'done' ? ' ✓' : '') + '</span></span>' +
+        '<span class="ct-name">' + esc(c.name) + '</span>' +
+        '<span class="ct-bar"><i style="width:' + tabPct + '%"></i></span>' +
+      '</button>';
     }).join('');
+
+    var csSel = chapterStats(selectedId), stSel = chapterStatus(selectedId);
+    var tiles = ZP.LEVELS.filter(function (l) { return l.chapter === selectedId; }).map(function (lvl) {
+      var ns = ZP.nodeState(state, lvl.id);
+      var entered = ZP.isCleared(state, lvl.id);
+      var isCurrent = lvl.id === nextId && ns !== 'locked';
+      var isBoss = lvl.engine === 'gauntlet' || (lvl.modifier && lvl.modifier.type === 'boss');
+      var mark = ns === 'cleared' ? '✓' : ns === 'gate' ? 'KEY' : ns === 'open' ? '▶' : (isBoss ? 'BOSS' : '·');
+      var modTxt = lvl.modifier ? ' · ' + lvl.modifier.label : '';
+      var aria = '节点 ' + pad3(lvl.id) + '，' + lvl.title + '，' + (ns === 'cleared' ? '已攻破 ' + state.cleared[lvl.id].stars + ' 星' : ns === 'gate' ? '需要访问密钥' : ns === 'open' ? '可进入' : '未解锁');
+      return '<button type="button" class="node-tile is-' + ns + (isCurrent ? ' is-current' : '') + (isBoss ? ' is-boss' : '') + '" data-action="node" data-id="' + lvl.id + '"' + (ns === 'locked' ? ' disabled' : '') + ' aria-label="' + esc(aria) + '" title="' + esc(pad3(lvl.id) + ' · ' + lvl.title + ' · ' + lvl.en + modTxt) + '">' +
+        '<span class="nt-no">' + pad2(lvl.localNo) + '</span>' +
+        '<span class="nt-mark">' + mark + '</span>' +
+        (entered ? '<span class="nt-stars" aria-hidden="true">' + starRow(state.cleared[lvl.id].stars) + '</span>' : '<span class="nt-stars nt-stars--empty" aria-hidden="true"></span>') +
+      '</button>';
+    }).join('');
+
+    var chapterPanel = '<section class="chapter-card chapter-card--single is-' + stSel.key + '" id="chapter-' + selected.id + '" style="--ch-accent:' + selected.accent + '">' +
+      '<div class="chapter-card__head">' +
+        '<div class="cc-code">CH.' + selected.code + '</div>' +
+        '<div class="cc-title"><h2>' + esc(selected.name) + '</h2><span>' + esc(selected.en) + ' · ' + esc(selected.tag) + '</span></div>' +
+        '<span class="cc-state">' + (stSel.key === 'done' ? '✓ 已攻破' : csSel.cleared + ' / ' + csSel.total) + '</span>' +
+      '</div>' +
+      '<p class="chapter-card__blurb">' + esc(selected.blurb) + '</p>' +
+      '<div class="cc-progress"><i style="width:' + Math.round(csSel.cleared / csSel.total * 100) + '%"></i></div>' +
+      '<div class="node-grid node-grid--50">' + tiles + '</div>' +
+      '<div class="chapter-card__foot"><span>' + csSel.cleared + ' / ' + csSel.total + ' 节点</span><span>★ ' + csSel.stars + ' / ' + (csSel.total * 3) + '</span></div>' +
+    '</section>';
 
     viewRoot.innerHTML = topbar('map') +
       '<main class="map-page">' +
         '<div class="page-head">' +
           '<div><p class="eyebrow">NODE TOPOLOGY // SELECT ACCESS POINT</p><h1>节点拓扑</h1>' +
-            '<p class="page-sub">已攻破 <b>' + cleared + '</b> / 108 · 已收集 <b>' + stars + '</b> / 324 ★ · 下一个目标 <b>NODE ' + pad3(nextId) + '</b></p></div>' +
-          '<button type="button" class="btn btn-primary btn-lg" data-action="continue"><span>' + esc(cta) + '</span>' + icon('arrow') + '</button>' +
+            '<p class="page-sub">已攻破 <b>' + cleared + '</b> / ' + ZP.TOTAL_LEVELS + ' · 已收集 <b>' + stars + '</b> / ' + ZP.TOTAL_STARS + ' ★ · 下一个目标 <b>NODE ' + pad3(nextId) + '</b></p></div>' +
+          '<div class="page-head__actions">' +
+            '<button type="button" class="btn btn-primary btn-lg" data-action="continue"><span>' + esc(cta) + '</span>' + icon('arrow') + '</button>' +
+            '<button type="button" class="btn btn-ghost btn-lg" data-action="rush">⚡ Rush 60s</button>' +
+            '<button type="button" class="btn btn-ghost btn-lg" data-action="daily">每日挑战</button>' +
+          '</div>' +
         '</div>' +
         '<div class="overall-progress"><div class="progress progress--lg"><i style="width:' + pct + '%"></i></div><b>' + pct + '%</b><span>整体入侵进度</span></div>' +
-        '<div class="map-legend"><span><i class="ml is-cleared"></i>已攻破</span><span><i class="ml is-gate"></i>待验证密钥</span><span><i class="ml is-open"></i>可进入</span><span><i class="ml is-locked"></i>未解锁</span><span class="map-legend__note">点击已解锁节点即可接入；每关通关后密钥自动写入本地密钥链。</span></div>' +
-        '<div class="chapter-grid">' + chaptersHtml + '</div>' +
-        '<footer class="site-footer"><span>ZERO PROTOCOL // NODE TOPOLOGY</span><span>108 节点 · 9 章节 · 24 机制</span></footer>' +
+        '<div class="map-legend"><span><i class="ml is-cleared"></i>已攻破</span><span><i class="ml is-gate"></i>待验证密钥</span><span><i class="ml is-open"></i>可进入</span><span><i class="ml is-locked"></i>未解锁</span><span class="map-legend__note">点击章节切换 50 个节点；BOSS 节点为三阶段连战。每关通关后密钥自动写入本地密钥链。</span></div>' +
+        '<nav class="chapter-tabs" aria-label="章节选择">' + tabsHtml + '</nav>' +
+        chapterPanel +
+        '<footer class="site-footer"><span>ZERO PROTOCOL // NODE TOPOLOGY</span><span>' + ZP.TOTAL_LEVELS + ' 节点 · ' + ZP.CHAPTER_COUNT + ' 章节 · 31 种玩法</span></footer>' +
       '</main>';
 
     global.scrollTo(0, 0);
-    if (anchorChapter) {
-      var target = doc.getElementById('chapter-' + anchorChapter);
-      if (target) {
-        setTimeout(function () {
-          try { target.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' }); } catch (e) { target.scrollIntoView(); }
-          target.classList.add('is-focused');
-          setTimeout(function () { target.classList.remove('is-focused'); }, 1800);
-        }, 30);
-      }
-    }
   }
 
   /* ---------- gate ---------- */
@@ -386,7 +451,8 @@
     view = 'level';
     session = {
       errors: 0, hintsUsed: 0, hintsShown: 0, startedAt: null, timerId: null,
-      gatePassed: false, solved: false
+      gatePassed: false, solved: false, modifier: currentLevel.modifier || null,
+      alertCount: 0, resets: 0, modTimerId: null, timerDeadline: 0
     };
     var needGate = ZP.gateRequired(state, id);
     if (needGate) {
@@ -438,7 +504,7 @@
               '<span class="mini-label">CHAPTER ' + ch.code + ' // ' + esc(ch.en) + '</span>' +
               '<h3>' + esc(ch.name) + '</h3>' +
               '<p>' + esc(ch.blurb) + '</p>' +
-              '<div class="chip-row"><span class="chip">' + ch.code + '</span><span class="chip">12 节点</span><span class="chip">' + esc(engineLabel(lvl.engine).split(' · ')[0]) + '</span></div>' +
+              '<div class="chip-row"><span class="chip">' + ch.code + '</span><span class="chip">' + ZP.CHAPTER_SIZE + ' 节点</span><span class="chip">' + esc(engineLabel(lvl.engine).split(' · ')[0]) + '</span></div>' +
             '</div>' +
           '</aside>' +
         '</div>' +
@@ -504,12 +570,18 @@
   }
 
   function sidebarHtml(lvl) {
-    return '<section class="side-card keycard" id="keycard">' + keycardHtml(lvl, session.solved) + '</section>' +
-      '<section class="side-card hintcard">' +
-        '<div class="side-head"><span class="side-title">提示</span><span class="mini-label">HINTS · 使用会降低星级</span></div>' +
-        '<ol class="hint-list" id="hint-list">' + hintsListHtml() + '</ol>' +
-        '<button type="button" class="btn btn-ghost btn-block" id="hint-btn"' + (session.hintsShown >= 3 || session.solved ? ' disabled' : '') + '>' + hintButtonLabel() + '</button>' +
-      '</section>' +
+    var blind = lvl.modifier && lvl.modifier.type === 'blind';
+    var hintCard = blind
+      ? '<section class="side-card hintcard hintcard--blind">' +
+          '<div class="side-head"><span class="side-title">提示</span><span class="mini-label">BLIND MODE</span></div>' +
+          '<p class="blind-note">本节点处于<strong>盲解模式</strong>：提示系统已禁用。星级只由错误次数决定——0 次错误仍可获得三星。</p>' +
+        '</section>'
+      : '<section class="side-card hintcard">' +
+          '<div class="side-head"><span class="side-title">提示</span><span class="mini-label">HINTS · 使用会降低星级</span></div>' +
+          '<ol class="hint-list" id="hint-list">' + hintsListHtml() + '</ol>' +
+          '<button type="button" class="btn btn-ghost btn-block" id="hint-btn"' + (session.hintsShown >= 3 || session.solved ? ' disabled' : '') + '>' + hintButtonLabel() + '</button>' +
+        '</section>';
+    return '<section class="side-card keycard" id="keycard">' + keycardHtml(lvl, session.solved) + '</section>' + hintCard +
       '<section class="side-card knowledgecard">' +
         '<div class="side-head"><span class="side-title"><span class="side-glyph" aria-hidden="true">✦</span>知识卡</span><span class="mini-label">FIELD NOTE</span></div>' +
         '<p class="knowledge-text">' + rich(knowledgeFor(lvl)) + '</p>' +
@@ -535,13 +607,14 @@
       '<main class="level-page" style="--ch-accent:' + ch.accent + '">' +
         '<div class="level-crumb">' +
           '<button type="button" class="crumb-link" data-action="map">' + icon('back') + ' 节点图</button><span>/</span>' +
-          '<span>CH.' + ch.code + ' ' + esc(ch.name) + '</span><span>/</span><span>NODE ' + pad3(lvl.id) + ' / 108</span>' +
+          '<span>CH.' + ch.code + ' ' + esc(ch.name) + '</span><span>/</span><span>NODE ' + pad3(lvl.id) + ' / ' + ZP.TOTAL_LEVELS + '</span>' +
         '</div>' +
         '<section class="node-head">' +
           '<div class="node-head__main">' +
             '<div class="node-tags">' +
               '<span class="chip chip--chapter" style="--chip-accent:' + ch.accent + '">' + ch.code + ' · ' + esc(ch.name) + '</span>' +
               '<span class="chip chip--engine">' + esc(engineLabel(lvl.engine)) + '</span>' +
+              modifierChipHtml(lvl) +
               difficultyHtml(lvl.difficulty) +
             '</div>' +
             '<h1 class="node-title">' + esc(lvl.title) + ' <span class="node-en">' + esc(lvl.en) + '</span></h1>' +
@@ -566,6 +639,7 @@
     startTimer();
     mountEngine(lvl);
     setupPuzzleInteractions();
+    startModifier();
     updateStatsUI();
   }
 
@@ -603,9 +677,22 @@
         if (!session || session.solved) return;
         session.errors++;
         updateStatsUI();
-        flash(msg || '访问被拒绝。', 'bad');
         shakeWorkspace();
         if (ZP.audio) ZP.audio.play('err');
+        var m = session.modifier;
+        if (m && m.type === 'alert') {
+          session.alertCount = (session.alertCount || 0) + 1;
+          if (session.alertCount >= m.maxErrors) {
+            session.alertCount = 0;
+            session.resets = (session.resets || 0) + 1;
+            flash('警报触发：连续失误达到 ' + m.maxErrors + ' 次，防御系统重置了谜题！', 'bad');
+            resetPuzzleEngine();
+            return;
+          }
+          flash((msg || '访问被拒绝。') + ' · 警报 ' + session.alertCount + ' / ' + m.maxErrors, 'bad');
+          return;
+        }
+        flash(msg || '访问被拒绝。', 'bad');
       },
       info: function (msg) {
         flash(msg || '', 'info');
@@ -625,6 +712,49 @@
       mountEl.innerHTML = '<div class="eng-error"><b>引擎挂载失败</b><p>' + esc(err.message || String(err)) + '</p></div>';
     }
     engineHandle = handle;
+  }
+
+  /* ---------- gameplay modifiers: timed / alert-reset ---------- */
+  function stopModifier() {
+    if (session && session.modTimerId) { clearInterval(session.modTimerId); session.modTimerId = null; }
+  }
+  function resetPuzzleEngine() {
+    if (!currentLevel) return;
+    cleanups.forEach(function (fn) { try { fn(); } catch (e) {} });
+    cleanups = [];
+    engineHandle = null;
+    var mountEl = qs('#engine-root');
+    if (!mountEl) return;
+    mountEl.innerHTML = '';
+    mountEngine(currentLevel);
+  }
+  function startModifier() {
+    stopModifier();
+    if (!session || !session.modifier) return;
+    var m = session.modifier;
+    if (m.type !== 'timed') return;
+    session.timerDeadline = Date.now() + m.seconds * 1000;
+    session.modTimerId = setInterval(function () {
+      if (!session || session.solved) return;
+      var left = Math.max(0, Math.ceil((session.timerDeadline - Date.now()) / 1000));
+      var tEl = qs('#mod-timer');
+      if (tEl) {
+        tEl.textContent = fmtTime(left);
+        if (tEl.parentElement) tEl.parentElement.classList.toggle('is-low', left <= 10);
+      }
+      if (left <= 0) {
+        session.errors++;
+        session.resets = (session.resets || 0) + 1;
+        updateStatsUI();
+        if (ZP.audio) ZP.audio.play('err');
+        flash('倒计时结束：超时计为一次错误，谜题已重置。', 'bad');
+        shakeWorkspace();
+        session.timerDeadline = Date.now() + m.seconds * 1000;
+        var tEl2 = qs('#mod-timer');
+        if (tEl2) { tEl2.textContent = fmtTime(m.seconds); if (tEl2.parentElement) tEl2.parentElement.classList.remove('is-low'); }
+        resetPuzzleEngine();
+      }
+    }, 200);
   }
 
   function setupPuzzleInteractions() {
@@ -654,6 +784,7 @@
     session.elapsed = elapsed;
     session.earnedStars = earnedStars;
     stopTimer();
+    stopModifier();
     save();
     var hintBtn = qs('#hint-btn');
     if (hintBtn) { hintBtn.disabled = true; hintBtn.textContent = '节点已攻破'; }
@@ -720,20 +851,20 @@
           '<div class="modal success-modal success-modal--final" role="dialog" aria-modal="true" aria-labelledby="success-title">' +
             burstHtml() +
             '<div class="success-scan" aria-hidden="true"></div>' +
-            '<p class="eyebrow">ZERO-DAY CLEARED // 108 / 108 NODES</p>' +
+            '<p class="eyebrow">ZERO-DAY CLEARED // ' + ZP.TOTAL_LEVELS + ' / ' + ZP.TOTAL_LEVELS + ' NODES</p>' +
             '<h2 class="success-title" id="success-title" data-text="零号协议已解锁">零号协议已解锁</h2>' +
             '<p class="success-node">从一条偏移的广播，到零号核心 <span>THE KEYCHAIN IS CLOSED</span></p>' +
-            '<p class="final-narrative">你穿过九个章节、一百零八个节点，破解了密码、网络、逻辑、数据与幽灵协议。零号核心交出了最高权限密钥。</p>' +
+            '<p class="final-narrative">你穿过二十个章节、一千个节点，破解了密码、网络、路由、逻辑、数据、约束推理与零日对抗。零号核心交出了最高权限密钥。</p>' +
             '<div class="modal-knowledge modal-knowledge--final"><span class="mini-label">FINAL FIELD NOTE // 最后一张知识卡</span><p>' + rich(knowledgeFor(level)) + '</p></div>' +
             '<div class="master-key-block">' +
               '<span class="mini-label">MASTER KEY // 最高权限密钥</span>' +
               '<div class="key-display key-display--lg key-display--master"><code id="master-key-value">ZERO-ROOT-108</code><button type="button" class="btn btn-ghost btn-sm" data-modal="copy" data-copy="ZERO-ROOT-108">' + icon('copy') + ' 复制</button></div>' +
             '</div>' +
             '<div class="final-summary">' +
-              '<div><span>攻破节点</span><b>108 / 108</b></div>' +
-              '<div><span>总星级</span><b>' + starsAll + ' / 324 ★</b></div>' +
+              '<div><span>攻破节点</span><b>' + ZP.TOTAL_LEVELS + ' / ' + ZP.TOTAL_LEVELS + '</b></div>' +
+              '<div><span>总星级</span><b>' + starsAll + ' / ' + ZP.TOTAL_STARS + ' ★</b></div>' +
               '<div><span>累计最佳用时</span><b>' + fmtTime(totalBest) + '</b></div>' +
-              '<div><span>完成章节</span><b>9 / 9</b></div>' +
+              '<div><span>完成章节</span><b>' + ZP.CHAPTER_COUNT + ' / ' + ZP.CHAPTER_COUNT + '</b></div>' +
             '</div>' +
             '<div class="modal-actions">' +
               '<button type="button" class="btn btn-primary btn-xl" data-modal="map"><span>完成 · 返回节点图</span>' + icon('arrow') + '</button>' +
@@ -760,6 +891,257 @@
     if (document.activeElement && modalRoot && modalRoot.contains(document.activeElement)) document.activeElement.blur();
   }
 
+  /* ---------- arcade: Rush 60s + Daily Challenge ---------- */
+  var arcadeFlashTimer = null;
+  function stopArcade() {
+    if (!arcade) return;
+    if (arcade.timerId) { clearInterval(arcade.timerId); arcade.timerId = null; }
+    arcade = null;
+  }
+  function arcadeFlash(message, kind) {
+    var elFlash = qs('#arcade-flash');
+    if (!elFlash) return;
+    elFlash.className = 'ws-flash is-visible is-' + (kind || 'info');
+    elFlash.innerHTML = '<span class="flash-mark" aria-hidden="true">' + (kind === 'bad' ? '✕' : kind === 'ok' ? '✓' : '›') + '</span><span>' + esc(message || '') + '</span>';
+    clearTimeout(arcadeFlashTimer);
+    arcadeFlashTimer = setTimeout(function () { if (elFlash) elFlash.classList.remove('is-visible'); }, 2200);
+  }
+  function arcadeShake() {
+    var stage = qs('#arcade-stage');
+    if (!stage) return;
+    stage.classList.remove('is-shaking'); void stage.offsetWidth; stage.classList.add('is-shaking');
+    setTimeout(function () { if (stage) stage.classList.remove('is-shaking'); }, 480);
+  }
+  function arcadeTaskLevel(task) {
+    return { id: task.id, engine: task.engine, data: task.data, answer: task.answer, accept: task.accept || [], title: task.title, hints: [], brief: task.prompt, task: task.prompt };
+  }
+  function renderArcadeShell() {
+    var isRush = arcade.mode === 'rush';
+    var title = isRush ? 'ARCADE // RUSH 60' : 'ARCADE // DAILY CHALLENGE';
+    var heading = isRush ? '60 秒突袭' : '每日挑战';
+    var sub = isRush
+      ? '60 秒内尽可能多地破解随机快题。答对加分并累积连击，答错扣 1 条命，3 条命耗尽或时间归零即结束。'
+      : '今天（' + arcade.date + '）的 5 道固定题。答错只计失误不扣命；全部通过后记录今日最佳用时。';
+    viewRoot.innerHTML = topbar(arcade.mode) +
+      '<main class="arcade-page">' +
+        '<div class="arcade-head">' +
+          '<div><p class="eyebrow">' + title + '</p><h1>' + heading + '</h1><p class="page-sub">' + esc(sub) + '</p></div>' +
+          '<div class="page-head__actions">' +
+            '<button type="button" class="btn btn-primary btn-lg" data-action="' + arcade.mode + '">' + (isRush ? '重新开始' : '重新挑战') + '</button>' +
+            '<button type="button" class="btn btn-ghost btn-lg" data-action="home">返回首页</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="arcade-hud" id="arcade-hud"></div>' +
+        '<section class="arcade-stage panel" id="arcade-stage">' +
+          '<div class="arcade-task" id="arcade-task"></div>' +
+          '<div id="arcade-host"></div>' +
+          '<div class="ws-flash" id="arcade-flash" role="status" aria-live="polite"></div>' +
+        '</section>' +
+      '</main>';
+    global.scrollTo(0, 0);
+  }
+  function renderArcadeTaskHead(prefix, task) {
+    var elTask = qs('#arcade-task');
+    if (!elTask) return;
+    elTask.innerHTML = '<div class="arcade-task__top"><span class="mini-label">' + esc(prefix) + '</span><span class="chip chip--engine">' + esc(engineLabel(task.engine)) + '</span></div>' +
+      '<h2>' + esc(task.title) + '</h2><p>' + rich(task.prompt) + '</p>';
+  }
+  function updateArcadeHud() {
+    var hud = qs('#arcade-hud');
+    if (!hud || !arcade) return;
+    if (arcade.mode === 'rush') {
+      var left = Math.max(0, Math.ceil(arcade.timeLeft));
+      hud.innerHTML =
+        '<div class="ahud is-time' + (left <= 10 ? ' is-low' : '') + '"><span>剩余时间</span><b id="arcade-timer">' + fmtTime(left) + '</b></div>' +
+        '<div class="ahud"><span>得分</span><b id="arcade-score">' + arcade.score + '</b></div>' +
+        '<div class="ahud"><span>连击</span><b id="arcade-combo">x' + arcade.combo + '</b></div>' +
+        '<div class="ahud"><span>生命</span><b id="arcade-lives">' + Array(Math.max(0, arcade.lives) + 1).join('♥') + Array(Math.max(0, 3 - arcade.lives) + 1).join('♡') + '</b></div>' +
+        '<div class="ahud"><span>已解 / 最高分</span><b>' + arcade.solved + ' / ' + arcadeRecord.rushBest + '</b></div>';
+    } else {
+      var elapsed = Math.max(0, Math.round((Date.now() - arcade.startedAt) / 1000));
+      hud.innerHTML =
+        '<div class="ahud is-time"><span>已用时间</span><b id="arcade-timer">' + fmtTime(elapsed) + '</b></div>' +
+        '<div class="ahud"><span>进度</span><b id="arcade-progress">' + Math.min(arcade.solved, arcade.tasks.length) + ' / ' + arcade.tasks.length + '</b></div>' +
+        '<div class="ahud"><span>失误</span><b>' + arcade.errors + '</b></div>' +
+        '<div class="ahud"><span>日期</span><b>' + esc(arcade.date) + '</b></div>' +
+        '<div class="ahud"><span>今日最佳</span><b>' + (arcadeRecord.daily[arcade.date] ? fmtTime(arcadeRecord.daily[arcade.date].time) : '—') + '</b></div>';
+    }
+  }
+  function clearArcadeEngine() {
+    cleanups.forEach(function (fn) { try { fn(); } catch (e) {} });
+    cleanups = [];
+    engineHandle = null;
+    var host = qs('#arcade-host');
+    if (host) host.innerHTML = '';
+  }
+  function mountArcadeTask(task, onSolved) {
+    var host = qs('#arcade-host');
+    if (!host || !arcade) return;
+    var level = arcadeTaskLevel(task);
+    arcade.level = level;
+    var done = false;
+    var api = {
+      level: level, data: level.data,
+      complete: function () {
+        if (done || !arcade) return;
+        done = true;
+        onSolved();
+      },
+      reject: function (msg) {
+        if (!arcade || arcade.finished) return;
+        arcade.errors = (arcade.errors || 0) + 1;
+        if (ZP.audio) ZP.audio.play('err');
+        arcadeShake();
+        if (arcade.mode === 'rush') {
+          arcade.lives--;
+          arcade.combo = 0;
+          arcadeFlash((msg || '被拒绝') + ' · 失去 1 条命', 'bad');
+          updateArcadeHud();
+          if (arcade.lives <= 0) endRush();
+        } else {
+          arcadeFlash(msg || '被拒绝', 'bad');
+          updateArcadeHud();
+        }
+      },
+      info: function (msg) { arcadeFlash(msg || '', 'info'); if (ZP.audio) ZP.audio.play('tick'); },
+      flash: function (msg, kind) { arcadeFlash(msg, kind); },
+      check: function (v) { return ZP.checkAnswer(level, v); },
+      onCleanup: function (fn) { if (typeof fn === 'function') cleanups.push(fn); },
+      isComplete: function () { return !!(arcade && (arcade.finished || done)); }
+    };
+    host.innerHTML = '';
+    try {
+      var def = ZP.engines[task.engine];
+      if (!def) throw new Error('未注册的引擎 ' + task.engine);
+      engineHandle = def.mount(host, level, api) || {};
+    } catch (err) {
+      if (global.console && console.error) console.error('[ZERO PROTOCOL] arcade engine error', err);
+      host.innerHTML = '<div class="eng-error"><b>题目加载失败</b><p>' + esc(err.message || String(err)) + '</p></div>';
+      engineHandle = null;
+    }
+  }
+  function startRush() {
+    cleanupCurrent();
+    view = 'rush'; currentLevel = null; session = null;
+    doc.title = 'RUSH 60 秒突袭 · 零界协议 ZERO PROTOCOL';
+    doc.documentElement.style.setProperty('--accent', '#ffd166');
+    var pool = (ZP.RUSH_TASKS || []).slice();
+    for (var i = pool.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)); var tmp = pool[i]; pool[i] = pool[j]; pool[j] = tmp; }
+    arcade = { mode: 'rush', pool: pool, index: 0, score: 0, combo: 0, bestCombo: 0, lives: 3, solved: 0, errors: 0, timeLeft: 60, startedAt: Date.now(), timerId: null, finished: false, level: null };
+    renderArcadeShell();
+    updateArcadeHud();
+    arcade.timerId = setInterval(function () {
+      if (!arcade || arcade.mode !== 'rush' || arcade.finished) return;
+      arcade.timeLeft = Math.max(0, 60 - (Date.now() - arcade.startedAt) / 1000);
+      var left = Math.ceil(arcade.timeLeft);
+      var tEl = qs('#arcade-timer');
+      if (tEl) { tEl.textContent = fmtTime(left); if (tEl.parentElement) tEl.parentElement.classList.toggle('is-low', left <= 10); }
+      if (arcade.timeLeft <= 0) endRush();
+    }, 100);
+    nextRushTask();
+  }
+  function nextRushTask() {
+    if (!arcade || arcade.mode !== 'rush' || arcade.finished) return;
+    if (arcade.index >= arcade.pool.length) {
+      for (var i = arcade.pool.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)); var t = arcade.pool[i]; arcade.pool[i] = arcade.pool[j]; arcade.pool[j] = t; }
+      arcade.index = 0;
+    }
+    var task = arcade.pool[arcade.index++];
+    renderArcadeTaskHead('RUSH TASK #' + arcade.index, task);
+    clearArcadeEngine();
+    mountArcadeTask(task, onRushSolved);
+    updateArcadeHud();
+  }
+  function onRushSolved() {
+    if (!arcade || arcade.mode !== 'rush' || arcade.finished) return;
+    arcade.solved++;
+    arcade.combo++;
+    if (arcade.combo > arcade.bestCombo) arcade.bestCombo = arcade.combo;
+    var gain = 100 + arcade.combo * 10;
+    arcade.score += gain;
+    if (ZP.audio) ZP.audio.play('solve');
+    arcadeFlash('命中 +' + gain + (arcade.combo > 1 ? ' · 连击 x' + arcade.combo : ''), 'ok');
+    updateArcadeHud();
+    setTimeout(function () { if (arcade && arcade.mode === 'rush' && !arcade.finished) nextRushTask(); }, 260);
+  }
+  function endRush() {
+    if (!arcade || arcade.mode !== 'rush' || arcade.finished) return;
+    arcade.finished = true;
+    if (arcade.timerId) { clearInterval(arcade.timerId); arcade.timerId = null; }
+    clearArcadeEngine();
+    var score = arcade.score, solved = arcade.solved, bestCombo = arcade.bestCombo;
+    if (score > arcadeRecord.rushBest) arcadeRecord.rushBest = score;
+    arcadeRecord.rushRuns = (arcadeRecord.rushRuns || 0) + 1;
+    saveArcade();
+    if (ZP.audio) ZP.audio.play(solved > 0 ? 'solve' : 'err');
+    var stage = qs('#arcade-stage');
+    if (!stage) return;
+    stage.innerHTML = '<div class="arcade-result">' +
+      '<p class="eyebrow">RUSH COMPLETE // TIME UP</p><h2>时间到！</h2>' +
+      '<div class="arcade-score"><b>' + score + '</b><span>本次得分</span></div>' +
+      '<div class="result-grid"><div><span>破解题目</span><b>' + solved + '</b></div><div><span>最高连击</span><b>x' + bestCombo + '</b></div><div><span>历史最高分</span><b>' + arcadeRecord.rushBest + '</b></div><div><span>累计局数</span><b>' + arcadeRecord.rushRuns + '</b></div></div>' +
+      '<div class="modal-actions"><button type="button" class="btn btn-primary btn-xl" data-action="rush">再来一局</button><button type="button" class="btn btn-ghost" data-action="home">返回首页</button></div></div>';
+    updateArcadeHud();
+  }
+  function startDaily() {
+    cleanupCurrent();
+    view = 'daily'; currentLevel = null; session = null;
+    doc.title = '每日挑战 · 零界协议 ZERO PROTOCOL';
+    doc.documentElement.style.setProperty('--accent', '#5ad8ff');
+    var date = todayStr();
+    var tasks = ZP.GEN.dailyTasks(date, ZP.RUSH_TASKS || []);
+    arcade = { mode: 'daily', date: date, tasks: tasks, index: 0, errors: 0, solved: 0, startedAt: Date.now(), timerId: null, finished: false, level: null };
+    renderArcadeShell();
+    updateArcadeHud();
+    arcade.timerId = setInterval(function () {
+      if (!arcade || arcade.mode !== 'daily' || arcade.finished) return;
+      var tEl = qs('#arcade-timer');
+      if (tEl) tEl.textContent = fmtTime((Date.now() - arcade.startedAt) / 1000);
+    }, 250);
+    nextDailyTask();
+  }
+  function nextDailyTask() {
+    if (!arcade || arcade.mode !== 'daily' || arcade.finished) return;
+    if (arcade.index >= arcade.tasks.length) { endDaily(); return; }
+    var task = arcade.tasks[arcade.index];
+    var no = arcade.index + 1;
+    arcade.index++;
+    arcade.current = task;
+    renderArcadeTaskHead('DAILY ' + arcade.date + ' · 第 ' + no + ' / ' + arcade.tasks.length + ' 题', task);
+    clearArcadeEngine();
+    mountArcadeTask(task, onDailySolved);
+    updateArcadeHud();
+  }
+  function onDailySolved() {
+    if (!arcade || arcade.mode !== 'daily' || arcade.finished) return;
+    arcade.solved++;
+    if (ZP.audio) ZP.audio.play('solve');
+    arcadeFlash('正确！', 'ok');
+    updateArcadeHud();
+    setTimeout(function () { if (arcade && arcade.mode === 'daily' && !arcade.finished) nextDailyTask(); }, 240);
+  }
+  function endDaily() {
+    if (!arcade || arcade.mode !== 'daily' || arcade.finished) return;
+    arcade.finished = true;
+    if (arcade.timerId) { clearInterval(arcade.timerId); arcade.timerId = null; }
+    clearArcadeEngine();
+    var elapsed = Math.max(1, Math.round((Date.now() - arcade.startedAt) / 1000));
+    var errors = arcade.errors, date = arcade.date, total = arcade.tasks.length;
+    var prev = arcadeRecord.daily[date];
+    var newBest = !prev || elapsed < prev.time;
+    if (newBest) arcadeRecord.daily[date] = { time: elapsed, errors: errors };
+    saveArcade();
+    if (ZP.audio) ZP.audio.play('solve');
+    var stage = qs('#arcade-stage');
+    if (!stage) return;
+    stage.innerHTML = '<div class="arcade-result">' +
+      '<p class="eyebrow">DAILY CLEARED // ' + esc(date) + '</p><h2>今日挑战完成！</h2>' +
+      '<div class="arcade-score"><b>' + fmtTime(elapsed) + '</b><span>本次用时</span></div>' +
+      '<div class="result-grid"><div><span>完成题目</span><b>' + total + ' / ' + total + '</b></div><div><span>失误</span><b>' + errors + '</b></div><div><span>今日最佳</span><b>' + fmtTime(arcadeRecord.daily[date].time) + '</b></div><div><span>本次记录</span><b>' + (newBest ? '新纪录' : '未刷新') + '</b></div></div>' +
+      '<div class="modal-actions"><button type="button" class="btn btn-primary btn-xl" data-action="daily">再挑战一次</button><button type="button" class="btn btn-ghost" data-action="home">返回首页</button></div></div>';
+    updateArcadeHud();
+  }
+
   /* ---------- global events ---------- */
   viewRoot.addEventListener('click', function (ev) {
     var copyBtn = ev.target.closest('[data-copy]');
@@ -769,6 +1151,8 @@
     var action = actEl.dataset.action;
     if (action === 'home') { if (ZP.audio) ZP.audio.play('click'); renderHome(); }
     else if (action === 'map') { if (ZP.audio) ZP.audio.play('click'); renderMap(); }
+    else if (action === 'rush') { if (ZP.audio) ZP.audio.play('click'); startRush(); }
+    else if (action === 'daily') { if (ZP.audio) ZP.audio.play('click'); startDaily(); }
     else if (action === 'continue') {
       if (ZP.audio) ZP.audio.play('click');
       enterLevel(nextNodeId());
@@ -821,9 +1205,15 @@
       level: function () { return currentLevel ? currentLevel.id : null; },
       session: function () { return session ? { errors: session.errors, hintsUsed: session.hintsUsed, hintsShown: session.hintsShown, solved: session.solved, gatePassed: session.gatePassed, elapsed: session.elapsed } : null; },
       engine: function () { return currentLevel ? currentLevel.engine : null; },
+      modifier: function () { return currentLevel && currentLevel.modifier ? currentLevel.modifier.type : null; },
       autoSolve: function () { if (engineHandle && typeof engineHandle.solve === 'function') { engineHandle.solve(); return true; } return false; },
       modalOpen: function () { return !!modalRoot.querySelector('.modal'); },
-      nextKey: function () { var elNode = qs('#next-key-value'); return elNode ? elNode.textContent : null; }
+      nextKey: function () { var elNode = qs('#next-key-value'); return elNode ? elNode.textContent : null; },
+      expireModifier: function () { if (session && session.modifier && session.modifier.type === 'timed') { session.timerDeadline = Date.now() - 1; return true; } return false; },
+      arcade: function () { return arcade ? { mode: arcade.mode, score: arcade.score || 0, combo: arcade.combo || 0, lives: arcade.lives, solved: arcade.solved, errors: arcade.errors || 0, index: arcade.index || 0, timeLeft: arcade.timeLeft, finished: !!arcade.finished } : null; },
+      arcadeSolve: function () { if (engineHandle && typeof engineHandle.solve === 'function') { engineHandle.solve(); return true; } return false; },
+      finishArcade: function () { if (arcade && arcade.mode === 'rush' && !arcade.finished) { arcade.timeLeft = 0; endRush(); return true; } return false; },
+      startArcade: function (mode) { if (mode === 'daily') startDaily(); else startRush(); }
     };
   }
 

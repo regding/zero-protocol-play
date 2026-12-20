@@ -278,7 +278,8 @@
       if (tag === 'input' || tag === 'textarea' || (ev.target && ev.target.isContentEditable)) return;
       if (ev.key === 'Backspace') { ev.preventDefault(); backspace(); return; }
       if (ev.key === 'Enter') { ev.preventDefault(); submitGuess(); return; }
-      if (ev.key.length === 1 && symbols.indexOf(ev.key) !== -1) { addSymbol(ev.key); }
+      var maybe = ev.key.length === 1 ? ev.key.toUpperCase() : ev.key;
+      if (maybe.length === 1 && symbols.indexOf(maybe) !== -1) { addSymbol(maybe); }
     }
     global.addEventListener('keydown', onKey);
     api.onCleanup(function () { global.removeEventListener('keydown', onKey); });

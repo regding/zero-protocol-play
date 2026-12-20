@@ -4,9 +4,15 @@
 
   var ZP = global.ZP = global.ZP || {};
 
-  ZP.VERSION = '1.0.0';
-  ZP.TOTAL_LEVELS = 108;
-  ZP.CHAPTER_COUNT = 9;
+  ZP.VERSION = '2.0.0';
+  ZP.TOTAL_LEVELS = 1000;
+  ZP.CHAPTER_COUNT = 20;
+  ZP.CHAPTER_SIZE = 50;
+  ZP.STATE_VERSION = 2;
+  ZP.LEGACY_FINAL_FROM = 101;
+  ZP.LEGACY_FINAL_TO = 108;
+  ZP.LEGACY_FINAL_SHIFT = 892;
+  ZP.TOTAL_STARS = ZP.TOTAL_LEVELS * 3;
   ZP.STORAGE_KEY = 'zero-protocol.save.v1';
 
   /* ------------------------------------------------------------------ *
@@ -74,7 +80,7 @@
    * ------------------------------------------------------------------ */
   ZP.defaultState = function () {
     return {
-      version: 1,
+      version: 2,
       cleared: {},
       gates: {},
       sound: true,
@@ -88,12 +94,26 @@
     if (!raw || typeof raw !== 'object') return out;
     if (typeof raw.sound === 'boolean') out.sound = raw.sound;
     if (isFinite(raw.startedAt) && Number(raw.startedAt) > 0) out.startedAt = Number(raw.startedAt);
-    if (isFinite(raw.lastPlayed) && Number(raw.lastPlayed) > 0) out.lastPlayed = Math.min(ZP.TOTAL_LEVELS, Math.floor(Number(raw.lastPlayed)));
+    var legacy = raw.version !== ZP.STATE_VERSION;
+    function migrateId(id) {
+      if (legacy && id >= ZP.LEGACY_FINAL_FROM && id <= ZP.LEGACY_FINAL_TO) return id + ZP.LEGACY_FINAL_SHIFT;
+      return id;
+    }
+    if (isFinite(raw.lastPlayed) && Number(raw.lastPlayed) > 0) {
+      var lp = Math.floor(Number(raw.lastPlayed));
+      if (legacy && lp > 108) lp = 0;
+      out.lastPlayed = lp > 0 ? Math.min(ZP.TOTAL_LEVELS, migrateId(lp)) : 0;
+    }
 
     if (raw.cleared && typeof raw.cleared === 'object') {
-      for (var i = 1; i <= ZP.TOTAL_LEVELS; i++) {
-        var r = raw.cleared[i] != null ? raw.cleared[i] : raw.cleared[String(i)];
-        if (!r || typeof r !== 'object') continue;
+      Object.keys(raw.cleared).forEach(function (key) {
+        var srcId = Number(key);
+        if (!isFinite(srcId) || Math.floor(srcId) !== srcId) return;
+        if (legacy && srcId > 108) return;
+        var id = migrateId(srcId);
+        if (id < 1 || id > ZP.TOTAL_LEVELS) return;
+        var r = raw.cleared[key];
+        if (!r || typeof r !== 'object') return;
         var stars = Math.floor(Number(r.stars));
         if (!isFinite(stars)) stars = 1;
         stars = Math.max(1, Math.min(3, stars));
@@ -101,15 +121,26 @@
         if (!isFinite(bestTime) || bestTime <= 0) bestTime = null;
         var attempts = Math.floor(Number(r.attempts));
         if (!isFinite(attempts) || attempts < 1) attempts = 1;
-        out.cleared[i] = { stars: stars, bestTime: bestTime, attempts: attempts };
-      }
+        var prev = out.cleared[id];
+        if (!prev) {
+          out.cleared[id] = { stars: stars, bestTime: bestTime, attempts: attempts };
+        } else {
+          out.cleared[id] = {
+            stars: Math.max(prev.stars, stars),
+            bestTime: prev.bestTime && bestTime ? Math.min(prev.bestTime, bestTime) : (prev.bestTime || bestTime),
+            attempts: prev.attempts + attempts
+          };
+        }
+      });
     }
 
     if (raw.gates && typeof raw.gates === 'object') {
       for (var g = 1; g <= ZP.TOTAL_LEVELS; g++) {
+        if (legacy && g > 100) continue;
         if (raw.gates[g] === true || raw.gates[String(g)] === true) out.gates[g] = true;
       }
     }
+    out.version = ZP.STATE_VERSION;
     return out;
   };
 
@@ -245,6 +276,41 @@
       if (c >= 65 && c <= 90) out += String.fromCharCode(90 - (c - 65));
       else if (c >= 97 && c <= 122) out += String.fromCharCode(122 - (c - 97));
       else out += s[i];
+    }
+    return out;
+  };
+
+  var AFFINE_A = [1, 3, 5, 7, 9, 11, 15, 17, 19, 21, 23, 25];
+  ZP.AFFINE_A = AFFINE_A;
+  function modInv26(a) {
+    for (var i = 1; i < 26; i++) if ((a * i) % 26 === 1) return i;
+    throw new Error('a 必须与 26 互质');
+  }
+  ZP.affine = function (text, a, b) {
+    a = Number(a); b = ((Number(b) % 26) + 26) % 26;
+    if (AFFINE_A.indexOf(a) === -1) throw new Error('仿射密码的 a 必须与 26 互质');
+    var s = String(text == null ? '' : text), out = '';
+    for (var i = 0; i < s.length; i++) {
+      var code = s.charCodeAt(i), base = null;
+      if (code >= 65 && code <= 90) base = 65;
+      else if (code >= 97 && code <= 122) base = 97;
+      if (base === null) { out += s[i]; continue; }
+      var x = code - base;
+      out += String.fromCharCode(base + ((a * x + b) % 26));
+    }
+    return out;
+  };
+  ZP.affineDecode = function (text, a, b) {
+    a = Number(a); b = ((Number(b) % 26) + 26) % 26;
+    var inv = modInv26(a);
+    var s = String(text == null ? '' : text), out = '';
+    for (var i = 0; i < s.length; i++) {
+      var code = s.charCodeAt(i), base = null;
+      if (code >= 65 && code <= 90) base = 65;
+      else if (code >= 97 && code <= 122) base = 97;
+      if (base === null) { out += s[i]; continue; }
+      var y = code - base;
+      out += String.fromCharCode(base + ((((y - b + 26) % 26) * inv) % 26));
     }
     return out;
   };
@@ -1063,9 +1129,278 @@
   };
 
   /* ------------------------------------------------------------------ *
+   * networking: IPv4 / CIDR / longest-prefix-match / DNS chains
+   * ------------------------------------------------------------------ */
+  ZP.ipToInt = function (ip) {
+    var parts = String(ip == null ? '' : ip).trim().split('.');
+    if (parts.length !== 4) throw new Error('无效的 IPv4 地址: ' + ip);
+    var n = 0;
+    for (var i = 0; i < 4; i++) {
+      if (!/^\d{1,3}$/.test(parts[i])) throw new Error('无效的 IPv4 地址: ' + ip);
+      var v = Number(parts[i]);
+      if (v < 0 || v > 255) throw new Error('无效的 IPv4 地址: ' + ip);
+      n = ((n << 8) | v) >>> 0;
+    }
+    return n >>> 0;
+  };
+
+  ZP.intToIp = function (n) {
+    n = (Number(n) >>> 0);
+    return [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.');
+  };
+
+  ZP.parseCidr = function (cidr) {
+    var m = /^([^/]+)\/(\d{1,2})$/.exec(String(cidr || '').trim());
+    if (!m) throw new Error('无效的 CIDR: ' + cidr);
+    var prefix = Number(m[2]);
+    if (prefix < 0 || prefix > 32) throw new Error('无效的 CIDR 前缀: ' + cidr);
+    var ipNum = ZP.ipToInt(m[1]);
+    var mask = prefix === 0 ? 0 : (0xFFFFFFFF << (32 - prefix)) >>> 0;
+    var netNum = (ipNum & mask) >>> 0;
+    return { baseIp: m[1], prefix: prefix, ipNum: ipNum, netNum: netNum, maskNum: mask, network: ZP.intToIp(netNum) };
+  };
+
+  ZP.longestPrefixMatch = function (table, ip) {
+    var ipNum = ZP.ipToInt(ip);
+    var best = null;
+    for (var i = 0; i < table.length; i++) {
+      var entry = table[i];
+      var info = ZP.parseCidr(entry.cidr);
+      if (((ipNum & info.maskNum) >>> 0) !== info.netNum) continue;
+      if (!best || info.prefix > best.prefix || (info.prefix === best.prefix && (entry.metric == null ? 0 : entry.metric) < (best.entry.metric == null ? 0 : best.entry.metric))) {
+        best = { prefix: info.prefix, entry: entry, index: i };
+      }
+    }
+    return best ? best.entry : null;
+  };
+
+  ZP.dnsResolve = function (records, start) {
+    var current = String(start).toLowerCase();
+    var usedNames = {};
+    var chain = [];
+    for (var guard = 0; guard <= records.length + 2; guard++) {
+      if (usedNames[current]) throw new Error('DNS CNAME 循环: ' + current);
+      usedNames[current] = true;
+      var cnames = records.filter(function (r) { return String(r.name).toLowerCase() === current && r.type === 'CNAME'; });
+      if (cnames.length > 1) throw new Error('同一名称存在多条 CNAME: ' + current);
+      if (cnames.length === 1) {
+        chain.push(cnames[0]);
+        current = String(cnames[0].value).toLowerCase();
+        continue;
+      }
+      var finals = records.filter(function (r) { return String(r.name).toLowerCase() === current && (r.type === 'A' || r.type === 'AAAA' || r.type === 'TXT'); });
+      if (finals.length !== 1) throw new Error('终点缺少唯一 A/AAAA/TXT 记录: ' + current);
+      chain.push(finals[0]);
+      return { chain: chain.map(function (r) { return r.id; }), records: chain, final: finals[0], finalName: current };
+    }
+    throw new Error('DNS 解析深度异常');
+  };
+
+  /* ------------------------------------------------------------------ *
+   * Hamming(7,4): single-error correction
+   * bit order is [p1, p2, d1, p4, d2, d3, d4] (positions 1..7)
+   * ------------------------------------------------------------------ */
+  function bitAt(v, i) { return (v >> i) & 1; }
+  ZP.hammingEncode = function (nibble) {
+    var n = Number(nibble) & 15;
+    var d1 = bitAt(n, 3), d2 = bitAt(n, 2), d3 = bitAt(n, 1), d4 = bitAt(n, 0);
+    return [d1 ^ d2 ^ d4, d1 ^ d3 ^ d4, d1, d2 ^ d3 ^ d4, d2, d3, d4];
+  };
+  ZP.hammingDecode = function (bits) {
+    var b = bits.map(function (x) { return x ? 1 : 0; });
+    if (b.length !== 7) throw new Error('Hamming(7,4) 需要 7 位');
+    var s1 = b[0] ^ b[2] ^ b[4] ^ b[6];
+    var s2 = b[1] ^ b[2] ^ b[5] ^ b[6];
+    var s4 = b[3] ^ b[4] ^ b[5] ^ b[6];
+    var errorPos = s1 + 2 * s2 + 4 * s4;
+    var corrected = b.slice();
+    if (errorPos >= 1 && errorPos <= 7) corrected[errorPos - 1] ^= 1;
+    return {
+      syndrome: (s1 + 2 * s2 + 4 * s4),
+      errorPos: errorPos,
+      corrected: corrected,
+      decoded: corrected[2] * 8 + corrected[4] * 4 + corrected[5] * 2 + corrected[6]
+    };
+  };
+  ZP.hammingFlip = function (bits, pos) {
+    var out = bits.map(function (x) { return x ? 1 : 0; });
+    if (pos < 1 || pos > out.length) throw new Error('位序号越界');
+    out[pos - 1] ^= 1;
+    return out;
+  };
+
+  /* ------------------------------------------------------------------ *
+   * radix & two's complement
+   * ------------------------------------------------------------------ */
+  var RADIX_DIGITS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  ZP.radixConvert = function (value, fromBase, toBase) {
+    var raw = String(value == null ? '' : value).trim().toUpperCase();
+    var negative = raw.charAt(0) === '-';
+    if (negative) raw = raw.slice(1);
+    if (!raw) throw new Error('数值为空');
+    var n = 0;
+    for (var i = 0; i < raw.length; i++) {
+      var d = RADIX_DIGITS.indexOf(raw[i]);
+      if (d < 0 || d >= fromBase) throw new Error('数字 "' + raw[i] + '" 不属于 ' + fromBase + ' 进制');
+      n = n * fromBase + d;
+    }
+    if (n === 0) return '0';
+    var out = '';
+    while (n > 0) { out = RADIX_DIGITS[n % toBase] + out; n = Math.floor(n / toBase); }
+    return (negative ? '-' : '') + out;
+  };
+  ZP.twosBits = function (value, width) {
+    width = width || 8;
+    var min = -Math.pow(2, width - 1), max = Math.pow(2, width - 1) - 1;
+    var v = Number(value);
+    if (!isFinite(v) || Math.floor(v) !== v || v < min || v > max) throw new Error('数值超出 ' + width + ' 位补码范围');
+    var n = v < 0 ? Math.pow(2, width) + v : v;
+    var s = n.toString(2);
+    while (s.length < width) s = '0' + s;
+    return s;
+  };
+  ZP.twosValue = function (bitString) {
+    var s = String(bitString || '').replace(/[^01]/g, '');
+    if (!s) throw new Error('缺少二进制位');
+    var n = parseInt(s, 2);
+    if (n >= Math.pow(2, s.length - 1)) n -= Math.pow(2, s.length);
+    return n;
+  };
+
+  /* ------------------------------------------------------------------ *
+   * nonogram (clue matching; any picture satisfying clues is accepted)
+   * ------------------------------------------------------------------ */
+  ZP.nonogramRuns = function (bits) {
+    var runs = [], cur = 0;
+    for (var i = 0; i < bits.length; i++) {
+      if (bits[i]) cur++;
+      else if (cur > 0) { runs.push(cur); cur = 0; }
+    }
+    if (cur > 0) runs.push(cur);
+    return runs;
+  };
+  ZP.nonogramLineMatches = function (bits, clues) {
+    var runs = ZP.nonogramRuns(bits);
+    if (runs.length !== clues.length) return false;
+    for (var i = 0; i < runs.length; i++) if (runs[i] !== clues[i]) return false;
+    return true;
+  };
+  ZP.nonogramClues = function (rows, cols, solution) {
+    var rowClues = [], colClues = [];
+    for (var r = 0; r < rows; r++) {
+      var rb = [];
+      for (var c = 0; c < cols; c++) rb.push(solution[r * cols + c] ? 1 : 0);
+      rowClues.push(ZP.nonogramRuns(rb));
+    }
+    for (var cc = 0; cc < cols; cc++) {
+      var cb = [];
+      for (var rr = 0; rr < rows; rr++) cb.push(solution[rr * cols + cc] ? 1 : 0);
+      colClues.push(ZP.nonogramRuns(cb));
+    }
+    return { rows: rows, cols: cols, solution: solution.map(function (x) { return x ? 1 : 0; }), rowClues: rowClues, colClues: colClues };
+  };
+  ZP.nonogramCheck = function (rows, cols, rowClues, colClues, filled) {
+    for (var r = 0; r < rows; r++) {
+      var rb = [];
+      for (var c = 0; c < cols; c++) rb.push(filled[r * cols + c] ? 1 : 0);
+      if (!ZP.nonogramLineMatches(rb, rowClues[r])) return false;
+    }
+    for (var cc = 0; cc < cols; cc++) {
+      var cb = [];
+      for (var rr = 0; rr < rows; rr++) cb.push(filled[rr * cols + cc] ? 1 : 0);
+      if (!ZP.nonogramLineMatches(cb, colClues[cc])) return false;
+    }
+    return true;
+  };
+
+  /* ------------------------------------------------------------------ *
+   * alphametic (cryptarithm) checking
+   * ------------------------------------------------------------------ */
+  ZP.alphameticLetters = function (addends, result) {
+    var seen = {}, out = [];
+    addends.concat([result]).forEach(function (word) {
+      for (var i = 0; i < word.length; i++) {
+        if (!seen[word[i]]) { seen[word[i]] = true; out.push(word[i]); }
+      }
+    });
+    return out;
+  };
+  ZP.alphameticEvaluate = function (addends, result, mapping) {
+    function toNum(word) {
+      var s = '';
+      for (var i = 0; i < word.length; i++) {
+        var d = mapping[word[i]];
+        if (d == null) return null;
+        s += String(d);
+      }
+      return Number(s);
+    }
+    var sum = 0;
+    for (var i = 0; i < addends.length; i++) {
+      var v = toNum(addends[i]);
+      if (v == null) return null;
+      sum += v;
+    }
+    var r = toNum(result);
+    return r != null && sum === r;
+  };
+  ZP.alphameticCheck = function (spec, mapping) {
+    var letters = ZP.alphameticLetters(spec.addends, spec.result);
+    var used = {};
+    for (var i = 0; i < letters.length; i++) {
+      var ch = letters[i];
+      var d = mapping ? mapping[ch] : undefined;
+      if (d === '' || d == null) return false;
+      d = Number(d);
+      if (!isFinite(d) || Math.floor(d) !== d || d < 0 || d > 9) return false;
+      if (used[d]) return false;
+      used[d] = true;
+      mapping[ch] = d;
+    }
+    var leading = [spec.result.charAt(0)];
+    spec.addends.forEach(function (w) { leading.push(w.charAt(0)); });
+    for (var j = 0; j < leading.length; j++) if (Number(mapping[leading[j]]) === 0) return false;
+    return ZP.alphameticEvaluate(spec.addends, spec.result, mapping);
+  };
+
+  /* ------------------------------------------------------------------ *
+   * zebra / logic-grid puzzle checking
+   * assignment: { person: { attrKey: value } }
+   * clue types: is, not, same, left, attrLeft
+   * ------------------------------------------------------------------ */
+  ZP.zebraCheck = function (spec, assignment) {
+    if (!assignment) return false;
+    var people = spec.people;
+    for (var a = 0; a < spec.attrs.length; a++) {
+      var key = spec.attrs[a].key;
+      var usedVals = {};
+      for (var p = 0; p < people.length; p++) {
+        var val = assignment[people[p]] && assignment[people[p]][key];
+        if (val == null || spec.attrs[a].values.indexOf(val) === -1 || usedVals[val]) return false;
+        usedVals[val] = true;
+      }
+    }
+    function posOf(person) { return people.indexOf(person); }
+    function personWith(attr, value) {
+      for (var i = 0; i < people.length; i++) if (assignment[people[i]] && assignment[people[i]][attr] === value) return people[i];
+      return null;
+    }
+    for (var c = 0; c < spec.clues.length; c++) {
+      var cl = spec.clues[c], ok = false;
+      if (cl.type === 'is') ok = assignment[cl.person] && assignment[cl.person][cl.attr] === cl.value;
+      else if (cl.type === 'not') ok = assignment[cl.person] && assignment[cl.person][cl.attr] !== cl.value;
+      else if (cl.type === 'same') ok = assignment[cl.person] && assignment[cl.person][cl.attr] === cl.value && assignment[cl.person][cl.attr2] === cl.value2;
+      else if (cl.type === 'left') { var pa = posOf(cl.a), pb = posOf(cl.b); ok = pa !== -1 && pb !== -1 && pa < pb; }
+      else if (cl.type === 'attrLeft') { var x = personWith(cl.attr, cl.value), y = personWith(cl.attr2, cl.value2); ok = !!x && !!y && people.indexOf(x) < people.indexOf(y); }
+      if (!ok) return false;
+    }
+    return true;
+  };
+
+  /* ------------------------------------------------------------------ *
    * SQL · tiny SELECT engine
    * ------------------------------------------------------------------ */
-  var SQL_KEYWORDS = ['SELECT', 'FROM', 'WHERE', 'AND', 'OR', 'ORDER', 'BY', 'ASC', 'DESC', 'LIMIT', 'AS', 'COUNT', 'LIKE', 'IN', 'NOT'];
+  var SQL_KEYWORDS = ['SELECT', 'DISTINCT', 'FROM', 'WHERE', 'AND', 'OR', 'GROUP', 'ORDER', 'BY', 'ASC', 'DESC', 'LIMIT', 'AS', 'COUNT', 'SUM', 'AVG', 'MIN', 'MAX', 'LIKE', 'IN', 'NOT'];
 
   function sqlTokenize(sql) {
     var tokens = [];
@@ -1148,6 +1483,7 @@
     }
 
     expectKw('SELECT');
+    var distinct = matchKw('DISTINCT');
     var items = [];
     if (matchSym('*')) {
       items.push({ kind: 'star' });
@@ -1155,18 +1491,29 @@
       while (true) {
         var tok = peek();
         if (!tok) throw new Error('SELECT 后缺少列');
-        if (isKw(tok, 'COUNT')) {
-          pos++;
-          expectSym('(');
-          expectSym('*');
-          expectSym(')');
-          var cAlias = null;
-          if (matchKw('AS')) {
-            var aliasTok = next();
-            if (!aliasTok || aliasTok.t !== 'id') throw new Error('AS 后缺少别名');
-            cAlias = aliasTok.v;
+        var aggFuncs = ['COUNT', 'SUM', 'AVG', 'MIN', 'MAX'];
+        var after = tokens[pos + 1];
+        if (isKw(tok, 'COUNT') || isKw(tok, 'SUM') || isKw(tok, 'AVG') || isKw(tok, 'MIN') || isKw(tok, 'MAX')) {
+          var fn = tok.up;
+          if (!after || after.t !== 'sym' || after.v !== '(') throw new Error(fn + ' 后需要括号');
+          pos += 2;
+          var aggArg;
+          if (matchSym('*')) {
+            if (fn !== 'COUNT') throw new Error(fn + ' 不能对 * 聚合');
+            aggArg = '*';
+          } else {
+            var argTok = next();
+            if (!argTok || argTok.t !== 'id') throw new Error(fn + ' 需要列名或 *');
+            aggArg = argTok.v;
           }
-          items.push({ kind: 'count', alias: cAlias || 'COUNT(*)' });
+          expectSym(')');
+          var aAlias = null;
+          if (matchKw('AS')) {
+            var aggAliasTok = next();
+            if (!aggAliasTok || aggAliasTok.t !== 'id') throw new Error('AS 后缺少别名');
+            aAlias = aggAliasTok.v;
+          }
+          items.push({ kind: 'agg', func: fn, arg: aggArg, alias: aAlias || (fn + '(' + aggArg + ')') });
         } else if (tok.t === 'id') {
           pos++;
           var alias = null;
@@ -1237,6 +1584,17 @@
       return { type: 'cond', col: colTok.v, op: op, value: parseValue() };
     }
 
+    var groupBy = [];
+    if (matchKw('GROUP')) {
+      expectKw('BY');
+      while (true) {
+        var gTok = next();
+        if (!gTok || gTok.t !== 'id') throw new Error('GROUP BY 缺少列名');
+        groupBy.push(gTok.v);
+        if (!matchSym(',')) break;
+      }
+    }
+
     var orderBy = [];
     if (matchKw('ORDER')) {
       expectKw('BY');
@@ -1304,50 +1662,149 @@
       }
     }
 
-    var filtered = records.filter(function (rec) { return evalCond(where, rec); });
-    filtered.forEach(function (rec) { resolveCol; });
-    // validate WHERE columns even when table is empty
     (function validateCond(cond) {
       if (!cond) return;
       if (cond.type === 'and' || cond.type === 'or') { validateCond(cond.left); validateCond(cond.right); return; }
       resolveCol(cond.col);
     })(where);
-    orderBy.forEach(function (o) { o.col = resolveCol(o.col); });
 
+    var filtered = records.filter(function (rec) { return evalCond(where, rec); });
     var hasStar = items.some(function (it) { return it.kind === 'star'; });
-    var hasCount = items.some(function (it) { return it.kind === 'count'; });
+    var aggs = items.filter(function (it) { return it.kind === 'agg'; });
+    var plainCols = items.filter(function (it) { return it.kind === 'col'; });
+    var grouped = aggs.length > 0 || groupBy.length > 0;
     if (hasStar && items.length > 1) throw new Error('* 不能与其他列同时选择');
-    if (hasCount && items.length > 1) throw new Error('COUNT(*) 不能与其他列同时选择');
+
+    function compareVals(a, b, dir) {
+      if (a === b) return 0;
+      if (a == null) return 1;
+      if (b == null) return -1;
+      var cmp = (typeof a === 'number' && typeof b === 'number') ? a - b : String(a).localeCompare(String(b));
+      return dir === 'DESC' ? -cmp : cmp;
+    }
 
     var outCols, outRows;
-    if (hasCount) {
-      outCols = [items[0].alias || 'COUNT(*)'];
-      outRows = [[filtered.length]];
-    } else {
-      if (!hasStar) items.forEach(function (it) { resolveCol(it.name); });
-      var ordered = filtered.slice();
-      if (orderBy.length) {
-        ordered.sort(function (ra, rb) {
-          for (var i = 0; i < orderBy.length; i++) {
-            var ob = orderBy[i], a = ra[ob.col], b = rb[ob.col];
-            if (a === b) continue;
-            var cmp = (typeof a === 'number' && typeof b === 'number') ? a - b : String(a).localeCompare(String(b));
-            if (cmp !== 0) return ob.dir === 'DESC' ? -cmp : cmp;
+
+    if (grouped) {
+      if (hasStar) throw new Error('SELECT * 不能与 GROUP BY 或聚合函数同时使用');
+      groupBy = groupBy.map(resolveCol);
+      plainCols.forEach(function (it) { it.name = resolveCol(it.name); });
+      aggs.forEach(function (it) { if (it.arg !== '*') it.arg = resolveCol(it.arg); });
+      function groupHas(colName) { return groupBy.some(function (g) { return g === colName; }); }
+      if (!groupBy.length && plainCols.length) throw new Error('使用聚合函数时，普通列必须出现在 GROUP BY 中');
+      if (groupBy.length) {
+        plainCols.forEach(function (it) {
+          if (!groupHas(it.name)) throw new Error('列 "' + it.name + '" 必须出现在 GROUP BY 中或用于聚合函数');
+        });
+      }
+
+      var groups = [], groupIndex = {};
+      if (groupBy.length) {
+        filtered.forEach(function (rec) {
+          var vals = groupBy.map(function (c) { return rec[c]; });
+          var key = JSON.stringify(vals);
+          if (!Object.prototype.hasOwnProperty.call(groupIndex, key)) {
+            groupIndex[key] = groups.length;
+            groups.push({ rows: [], keyVals: vals });
           }
-          return 0;
+          groups[groupIndex[key]].rows.push(rec);
         });
-      }
-      if (limit != null) ordered = ordered.slice(0, limit);
-      if (hasStar) {
-        outCols = cols.slice();
-        outRows = ordered.map(function (rec) { return cols.map(function (c) { return rec[c]; }); });
       } else {
-        outCols = items.map(function (it) { return it.alias || it.name; });
-        outRows = ordered.map(function (rec) {
-          return items.map(function (it) { return rec[resolveCol(it.name)]; });
+        groups.push({ rows: filtered.slice(), keyVals: [] });
+      }
+
+      function computeAgg(it, rows) {
+        if (it.func === 'COUNT') {
+          if (it.arg === '*') return rows.length;
+          return rows.filter(function (r) { return r[it.arg] != null; }).length;
+        }
+        var vals = rows.map(function (r) { return r[it.arg]; }).filter(function (v) { return v != null; });
+        if (!vals.length) return null;
+        if (it.func === 'SUM') return vals.reduce(function (a, v) { return a + Number(v); }, 0);
+        if (it.func === 'AVG') {
+          var sum = vals.reduce(function (a, v) { return a + Number(v); }, 0);
+          return Math.round((sum / vals.length) * 100) / 100;
+        }
+        if (it.func === 'MIN' || it.func === 'MAX') {
+          var best = vals[0];
+          for (var k = 1; k < vals.length; k++) {
+            var v = vals[k];
+            var less = (typeof best === 'number' && typeof v === 'number') ? v < best : String(v) < String(best);
+            if ((it.func === 'MIN' && less) || (it.func === 'MAX' && !less && v !== best)) best = v;
+          }
+          return best;
+        }
+        throw new Error('不支持的聚合函数 ' + it.func);
+      }
+
+      outCols = items.map(function (it) { return it.kind === 'col' ? (it.alias || it.name) : it.alias; });
+      outRows = groups.map(function (g) {
+        return items.map(function (it) {
+          if (it.kind === 'col') return g.rows.length ? g.rows[0][it.name] : null;
+          return computeAgg(it, g.rows);
+        });
+      });
+
+      var orderIdx = orderBy.map(function (ob) {
+        var lower = String(ob.col).toLowerCase();
+        var idx = -1;
+        for (var oi = 0; oi < outCols.length; oi++) if (String(outCols[oi]).toLowerCase() === lower) { idx = oi; break; }
+        if (idx === -1) throw new Error('GROUP BY 查询的 ORDER BY 列 "' + ob.col + '" 必须出现在 SELECT 输出中');
+        return { idx: idx, dir: ob.dir };
+      });
+      var indexed = outRows.map(function (row, i) { return { row: row, i: i }; });
+      if (orderIdx.length) {
+        indexed.sort(function (a, b) {
+          for (var oi = 0; oi < orderIdx.length; oi++) {
+            var o = orderIdx[oi];
+            var cmp = compareVals(a.row[o.idx], b.row[o.idx], o.dir);
+            if (cmp !== 0) return cmp;
+          }
+          return a.i - b.i;
         });
       }
+      outRows = indexed.map(function (x) { return x.row; });
+      if (distinct) {
+        var seenG = {};
+        outRows = outRows.filter(function (r) { var k = JSON.stringify(r); if (seenG[k]) return false; seenG[k] = true; return true; });
+      }
+      if (limit != null) outRows = outRows.slice(0, limit);
+      return { columns: outCols, rows: outRows };
     }
+
+    if (!hasStar) plainCols.forEach(function (it) { it.name = resolveCol(it.name); });
+    var orderSpecs = orderBy.map(function (ob) {
+      var lower = String(ob.col).toLowerCase();
+      for (var i = 0; i < plainCols.length; i++) {
+        if (String(plainCols[i].alias || plainCols[i].name).toLowerCase() === lower) {
+          return { fromCol: plainCols[i].name, dir: ob.dir };
+        }
+      }
+      return { fromCol: resolveCol(ob.col), dir: ob.dir };
+    });
+    var ordered = filtered.slice();
+    if (orderSpecs.length) {
+      ordered.sort(function (ra, rb) {
+        for (var i = 0; i < orderSpecs.length; i++) {
+          var o = orderSpecs[i];
+          var cmp = compareVals(ra[o.fromCol], rb[o.fromCol], o.dir);
+          if (cmp !== 0) return cmp;
+        }
+        return 0;
+      });
+    }
+    if (hasStar) {
+      outCols = cols.slice();
+      outRows = ordered.map(function (rec) { return cols.map(function (c) { return rec[c]; }); });
+    } else {
+      outCols = plainCols.map(function (it) { return it.alias || it.name; });
+      outRows = ordered.map(function (rec) { return plainCols.map(function (it) { return rec[it.name]; }); });
+    }
+    if (distinct) {
+      var seenN = {};
+      outRows = outRows.filter(function (r) { var k = JSON.stringify(r); if (seenN[k]) return false; seenN[k] = true; return true; });
+    }
+    if (limit != null) outRows = outRows.slice(0, limit);
     return { columns: outCols, rows: outRows };
   }
 
