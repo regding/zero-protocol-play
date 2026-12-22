@@ -491,7 +491,7 @@
           '<div class="signal-led" id="signal-led" aria-hidden="true"><span></span></div>' +
           '<div class="signal-info"><span class="mini-label">AUDIO FREQUENCY // 620 HZ</span>' +
             '<strong id="signal-status">信号待命</strong>' +
-            '<span class="signal-sub" id="signal-sub">' + tokens.length + ' 个符号组 · 点击播放</span></div>' +
+            '<span class="signal-sub" id="signal-sub">' + ZP.pick(tokens.length + ' 个符号组 · 点击播放', tokens.length + ' symbol groups · click to play') + '</span></div>' +
           '<button type="button" class="btn btn-primary" id="signal-play">▶ 播放信号</button>' +
         '</div>' +
         '<div class="signal-track" id="signal-track" aria-hidden="true"></div>' +

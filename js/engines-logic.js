@@ -349,18 +349,18 @@
             if (n > 0) {
               btn.classList.add('n' + n);
               btn.textContent = String(n);
-              btn.setAttribute('aria-label', '已揭开，第 ' + (r + 1) + ' 行第 ' + (c + 1) + ' 列，周围有 ' + n + ' 个污染');
+              btn.setAttribute('aria-label', ZP.pick('已揭开，第 ' + (r + 1) + ' 行第 ' + (c + 1) + ' 列，周围有 ' + n + ' 个污染', 'Revealed, row ' + (r + 1) + ', column ' + (c + 1) + ', ' + n + ' adjacent mines'));
             } else {
-              btn.setAttribute('aria-label', '已揭开，第 ' + (r + 1) + ' 行第 ' + (c + 1) + ' 列，安全空白');
+              btn.setAttribute('aria-label', ZP.pick('已揭开，第 ' + (r + 1) + ' 行第 ' + (c + 1) + ' 列，安全空白', 'Revealed, row ' + (r + 1) + ', column ' + (c + 1) + ', safe empty cell'));
             }
             btn.disabled = true;
           } else if (flags[key]) {
             btn.classList.add('is-flagged');
             btn.innerHTML = '<span aria-hidden="true">⚑</span>';
-            btn.setAttribute('aria-label', '已标记为污染，第 ' + (r + 1) + ' 行第 ' + (c + 1) + ' 列');
+            btn.setAttribute('aria-label', ZP.pick('已标记为污染，第 ' + (r + 1) + ' 行第 ' + (c + 1) + ' 列', 'Flagged as mine, row ' + (r + 1) + ', column ' + (c + 1)));
           } else {
             btn.classList.add('is-hidden');
-            btn.setAttribute('aria-label', '未揭开，第 ' + (r + 1) + ' 行第 ' + (c + 1) + ' 列');
+            btn.setAttribute('aria-label', ZP.pick('未揭开，第 ' + (r + 1) + ' 行第 ' + (c + 1) + ' 列', 'Hidden, row ' + (r + 1) + ', column ' + (c + 1)));
           }
           gridEl.appendChild(btn);
         }
@@ -470,7 +470,7 @@
         b.className = 'light-cell' + (state[i] ? ' is-on' : '');
         b.dataset.idx = String(i);
         b.setAttribute('aria-pressed', state[i] ? 'true' : 'false');
-        b.setAttribute('aria-label', '第 ' + (r + 1) + ' 行第 ' + (c + 1) + ' 列，' + (state[i] ? '亮' : '灭'));
+        b.setAttribute('aria-label', ZP.pick('第 ' + (r + 1) + ' 行第 ' + (c + 1) + ' 列，' + (state[i] ? '亮' : '灭'), 'Row ' + (r + 1) + ', column ' + (c + 1) + ', ' + (state[i] ? 'on' : 'off')));
         gridEl.appendChild(b);
       }
       movesEl.textContent = String(clicks);

@@ -199,7 +199,7 @@
         btn.dataset.pos = String(i + 1);
         btn.disabled = mode !== 'repair' || done;
         btn.innerHTML = '<span class="ham-label">' + labels[i] + '</span><b>' + b + '</b><small>#' + (i + 1) + '</small>';
-        btn.setAttribute('aria-label', '第 ' + (i + 1) + ' 位 ' + labels[i] + '，值 ' + b + (selectedPos === i + 1 ? '，已标记' : ''));
+        btn.setAttribute('aria-label', ZP.pick('第 ' + (i + 1) + ' 位 ' + labels[i] + '，值 ' + b + (selectedPos === i + 1 ? '，已标记' : ''), 'Bit ' + (i + 1) + ' ' + labels[i] + ', value ' + b + (selectedPos === i + 1 ? ', marked' : '')));
         bitsEl.appendChild(btn);
       });
       var parEl = qs(root, '#ham-parity');
@@ -291,7 +291,7 @@
           btn.className = 'twos-bit' + (b ? ' is-one' : '') + (i === 0 ? ' is-sign' : '');
           btn.dataset.i = String(i);
           btn.innerHTML = '<b>' + b + '</b><small>b' + (width - 1 - i) + '</small>';
-          btn.setAttribute('aria-label', '第 ' + (width - i) + ' 位，当前 ' + b + (i === 0 ? '，符号位' : ''));
+          btn.setAttribute('aria-label', ZP.pick('第 ' + (width - i) + ' 位，当前 ' + b + (i === 0 ? '，符号位' : ''), 'Bit ' + (width - i) + ', currently ' + b + (i === 0 ? ', sign bit' : '')));
           reg.appendChild(btn);
         });
       }
@@ -329,7 +329,7 @@
           '<span class="radix-arrow" aria-hidden="true">→</span>' +
           '<div class="radix-card radix-card--ask"><span class="mini-label">TO · ' + esc(toLabel) + '</span><b>?</b></div>' +
         '</div>' +
-        '<p class="radix-note">' + esc(d.fromBase) + ' 进制的每一位权重是 ' + esc(d.fromBase) + ' 的幂；转换为 ' + esc(d.toBase) + ' 进制时可用除基取余或按位权展开。十六进制请使用大写 A–F。</p>' +
+        '<p class="radix-note">' + ZP.pick(esc(d.fromBase) + ' 进制的每一位权重是 ' + esc(d.fromBase) + ' 的幂；转换为 ' + esc(d.toBase) + ' 进制时可用除基取余或按位权展开。十六进制请使用大写 A–F。', 'Each digit in base ' + esc(d.fromBase) + ' has a place value that is a power of ' + esc(d.fromBase) + '. Convert to base ' + esc(d.toBase) + ' by repeated division or by expanding place values. Use uppercase A–F for hex.') + '</p>' +
       '</div>';
     var form = answerForm(api, { placeholder: '输入 ' + d.toBase + ' 进制结果', caption: 'BASE CONVERSION ANSWER' });
     root.appendChild(form.node);
@@ -346,6 +346,9 @@
     var cells = new Array(rows * cols).fill(0); // 0 empty, 1 filled, 2 marked X
     var solved = false;
     function clueText(clue) { return clue.length ? clue.join(' ') : '0'; }
+    function nonoLabel(r, c, v) {
+      return ZP.pick('第 ' + (r + 1) + ' 行第 ' + (c + 1) + ' 列，' + (v === 0 ? '空白' : v === 1 ? '已填色' : '已标记 ×'), 'Row ' + (r + 1) + ', column ' + (c + 1) + ', ' + (v === 0 ? 'empty' : v === 1 ? 'filled' : 'marked ×'));
+    }
     function renderNonogram() {
       var html = '<div class="nono-board" style="--cols:' + cols + '">';
       html += '<div class="nono-row nono-top"><div class="nono-corner"></div>';
@@ -355,7 +358,7 @@
         html += '<div class="nono-row"><div class="nono-row-clue">' + clueText(rowClues[r]) + '</div>';
         for (var cc = 0; cc < cols; cc++) {
           var i = r * cols + cc, v = cells[i];
-          var label = '第 ' + (r + 1) + ' 行第 ' + (cc + 1) + ' 列，' + (v === 0 ? '空白' : v === 1 ? '已填色' : '已标记 ×');
+          var label = nonoLabel(r, cc, v);
           html += '<button type="button" class="nono-cell is-' + (v === 0 ? 'empty' : v === 1 ? 'filled' : 'marked') + '" data-i="' + i + '" aria-label="' + label + '" aria-pressed="' + (v === 1 ? 'true' : 'false') + '">' + (v === 2 ? '<span aria-hidden="true">×</span>' : '') + '</button>';
         }
         html += '</div>';
@@ -382,7 +385,7 @@
         cell.setAttribute('aria-pressed', v === 1 ? 'true' : 'false');
         cell.innerHTML = v === 2 ? '<span aria-hidden="true">×</span>' : '';
         var r = Math.floor(i / cols), c = i % cols;
-        cell.setAttribute('aria-label', '第 ' + (r + 1) + ' 行第 ' + (c + 1) + ' 列，' + (v === 0 ? '空白' : v === 1 ? '已填色' : '已标记 ×'));
+        cell.setAttribute('aria-label', nonoLabel(r, c, v));
         return;
       }
       if (ev.target.closest('#nono-clear')) { cells = new Array(rows * cols).fill(0); renderNonogram(); }
@@ -421,7 +424,7 @@
       var h = '<span class="alpha-word">';
       for (var i = 0; i < word.length; i++) {
         var l = word[i];
-        h += '<button type="button" class="alpha-letter' + (selected === l ? ' is-selected' : '') + (mapping[l] != null ? ' is-assigned' : '') + '" data-letter="' + l + '" aria-label="字母 ' + l + (mapping[l] != null ? '，已分配 ' + mapping[l] : '，未分配') + '"><b>' + l + '</b><i>' + (mapping[l] != null ? mapping[l] : '·') + '</i></button>';
+        h += '<button type="button" class="alpha-letter' + (selected === l ? ' is-selected' : '') + (mapping[l] != null ? ' is-assigned' : '') + '" data-letter="' + l + '" aria-label="' + ZP.pick('字母 ' + l + (mapping[l] != null ? '，已分配 ' + mapping[l] : '，未分配'), 'Letter ' + l + (mapping[l] != null ? ', assigned ' + mapping[l] : ', unassigned')) + '"><b>' + l + '</b><i>' + (mapping[l] != null ? mapping[l] : '·') + '</i></button>';
       }
       h += '</span>';
       return h;

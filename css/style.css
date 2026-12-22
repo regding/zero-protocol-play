@@ -742,3 +742,25 @@ code {
   .chapter-tab .ct-name { font-size: 12px; }
 }
 
+
+/* ==========================================================================
+   V2.1 · language switch button
+   ========================================================================== */
+.lang-btn { font-family: var(--mono); font-size: 10.5px; font-weight: 700; letter-spacing: .05em; min-width: 42px; justify-content: center; }
+@media (max-width: 680px) {
+  .lang-btn { min-width: 36px; padding: 0 8px; font-size: 10px; }
+}
+
+/* ==========================================================================
+   V2.1 · English typography adjustments
+   ========================================================================== */
+html[lang="en"] .glitch { font-size: clamp(44px, 6.2vw, 90px); letter-spacing: -.035em; line-height: 1.02; }
+html[lang="en"] .cp-blurb { min-height: 56px; }
+html[lang="en"] .hero-lede { max-width: 62ch; }
+@media (max-width: 960px) {
+  html[lang="en"] .glitch { font-size: clamp(42px, 9vw, 78px); }
+}
+@media (max-width: 680px) {
+  html[lang="en"] .glitch { font-size: clamp(36px, 10.5vw, 64px); }
+  html[lang="en"] .btn { letter-spacing: 0; }
+}

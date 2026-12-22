@@ -682,8 +682,8 @@
             (locked ? '🔒 ' : '') + act.toUpperCase() + '</button>' +
           '<div class="fw-rule-body"><b>' + esc(id.toUpperCase()) + (locked ? ' · LOCKED' : '') + '</b><code>' + esc(ZP.fwDescribe(rule)) + '</code></div>' +
           '<div class="fw-moves">' +
-            '<button type="button" class="fw-move" data-move="up" data-id="' + esc(id) + '" aria-label="上移 ' + esc(id) + '"' + (idx === 0 ? ' disabled' : '') + '>↑</button>' +
-            '<button type="button" class="fw-move" data-move="down" data-id="' + esc(id) + '" aria-label="下移 ' + esc(id) + '"' + (idx === order.length - 1 ? ' disabled' : '') + '>↓</button>' +
+            '<button type="button" class="fw-move" data-move="up" data-id="' + esc(id) + '" aria-label="' + ZP.pick('上移 ' + esc(id), 'Move up ' + esc(id)) + '"' + (idx === 0 ? ' disabled' : '') + '>↑</button>' +
+            '<button type="button" class="fw-move" data-move="down" data-id="' + esc(id) + '" aria-label="' + ZP.pick('下移 ' + esc(id), 'Move down ' + esc(id)) + '"' + (idx === order.length - 1 ? ' disabled' : '') + '>↓</button>' +
           '</div>' +
         '</div>');
         rulesEl.appendChild(row);

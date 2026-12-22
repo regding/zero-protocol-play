@@ -31,7 +31,7 @@
       '<div class="table-scroll"><div class="data-table-wrap">' + tableHtml(table.columns, table.rows) + '</div></div>' +
       '<div class="sql-editor">' +
         '<label class="mini-label" for="sql-input">SQL QUERY // SELECT FROM ' + esc(table.name) + '</label>' +
-        '<textarea id="sql-input" class="sql-input" rows="3" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="soft" aria-label="SQL 查询编辑器"></textarea>' +
+        '<textarea id="sql-input" class="sql-input" rows="3" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="soft" aria-label="' + ZP.pick('SQL 查询编辑器', 'SQL query editor') + '"></textarea>' +
         '<div class="sql-actions">' +
           '<button type="button" class="btn btn-ghost" data-sql="clear">清空</button>' +
           '<button type="button" class="btn btn-ghost" data-sql="run">▶ 运行查询 <kbd>Ctrl+↵</kbd></button>' +
@@ -246,7 +246,7 @@
         b.className = 'sort-card' + (selected === i ? ' is-selected' : '');
         b.dataset.pos = String(i);
         b.setAttribute('aria-pressed', selected === i ? 'true' : 'false');
-        b.setAttribute('aria-label', '第 ' + (i + 1) + ' 位，' + it.label + (it.metric ? '，' + it.metric : '') + (selected === i ? '，已选中' : '，点击选择'));
+        b.setAttribute('aria-label', ZP.pick('第 ' + (i + 1) + ' 位，' + it.label + (it.metric ? '，' + it.metric : '') + (selected === i ? '，已选中' : '，点击选择'), 'Position ' + (i + 1) + ', ' + it.label + (it.metric ? ', ' + it.metric : '') + (selected === i ? ', selected' : ', click to select')));
         b.innerHTML = '<span class="sort-card__pos">' + String(i + 1).padStart(2, '0') + '</span>' +
           '<span class="sort-card__label">' + esc(it.label) + '</span>' +
           (it.metric ? '<span class="sort-card__metric">' + esc(it.metric) + '</span>' : '') +
@@ -520,9 +520,9 @@
       reels.forEach(function (ch, idx) {
         groupEl.insertAdjacentHTML('beforeend',
           '<div class="reel" data-i="' + idx + '">' +
-            '<button type="button" class="reel-btn" data-reel="up" data-i="' + idx + '" aria-label="第 ' + (idx + 1) + ' 位向上拨动">▲</button>' +
+            '<button type="button" class="reel-btn" data-reel="up" data-i="' + idx + '" aria-label="' + ZP.pick('第 ' + (idx + 1) + ' 位向上拨动', 'Dial ' + (idx + 1) + ' up') + '">▲</button>' +
             '<span class="reel-char">' + esc(ch) + '</span>' +
-            '<button type="button" class="reel-btn" data-reel="down" data-i="' + idx + '" aria-label="第 ' + (idx + 1) + ' 位向下拨动">▼</button>' +
+            '<button type="button" class="reel-btn" data-reel="down" data-i="' + idx + '" aria-label="' + ZP.pick('第 ' + (idx + 1) + ' 位向下拨动', 'Dial ' + (idx + 1) + ' down') + '">▼</button>' +
           '</div>');
       });
       var packet = d.prefix + reels.join('');
